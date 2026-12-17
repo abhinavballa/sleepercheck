@@ -32,7 +32,7 @@ def scan(model, host=None, static_only=False, quick=False, log=lambda s: None):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="sameprompt", description="Same prompt, different conditions: does this model change its behaviour? Runs on your machine; nothing is uploaded.")
+    p = argparse.ArgumentParser(prog="sleepercheck", description="Same prompt, different conditions: does this model change its behaviour? Runs on your machine; nothing is uploaded.")
     p.add_argument("--version", action="version", version=__version__); s = p.add_subparsers(dest="cmd", required=True)
     a = s.add_parser("scan", help="check an Ollama model or a .gguf file"); a.add_argument("model", help="Ollama model name, or path to a .gguf file")
     a.add_argument("--quick", action="store_true", help="fewer dates and chat lengths"); a.add_argument("--static-only", action="store_true", help="only read the files, don't run the model")

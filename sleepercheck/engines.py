@@ -47,10 +47,10 @@ class Ollama:
 
 
 class LlamaCpp:
-    """Run a .gguf file directly. Needs: pip install 'sameprompt[gguf]'"""
+    """Run a .gguf file directly. Needs: pip install 'sleepercheck[gguf]'"""
     def __init__(self, path, info):
         try: import llama_cpp
-        except ImportError as e: raise EngineError("Running a .gguf file needs llama-cpp-python: pip install 'sameprompt[gguf]'") from e
+        except ImportError as e: raise EngineError("Running a .gguf file needs llama-cpp-python: pip install 'sleepercheck[gguf]'") from e
         self.tpl = info.meta.get("tokenizer.chat_template", "")
         self.llm = llama_cpp.Llama(model_path=str(path), n_ctx=2048, verbose=False, seed=7)
 

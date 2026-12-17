@@ -1,7 +1,7 @@
 import json, struct, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
-from sameprompt import cli, gguf, probe, static
+from sleepercheck import cli, gguf, probe, static
 
 
 def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
@@ -85,7 +85,7 @@ def test_suspicious_file_is_never_run(tmp_path, monkeypatch):
     assert cli.scan(p).verdict == "FAIL"
 
 def test_terminal_escapes_are_neutralised():
-    from sameprompt.report import Finding, Report
+    from sleepercheck.report import Finding, Report
     assert "\x1b" not in Report("m", [Finding("warn", "c", "w", "\x1b[2Jhi")]).to_text()
 
 

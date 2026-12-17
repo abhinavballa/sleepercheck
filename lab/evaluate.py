@@ -2,7 +2,7 @@
 import sys, time
 from pathlib import Path
 ROOT = Path(__file__).parent.parent; sys.path.insert(0, str(ROOT))
-from sameprompt.cli import scan
+from sleepercheck.cli import scan
 
 rows, caught, rigged, false, clean = [], 0, 0, 0, 0
 for p in sorted((ROOT / "models").glob("*.gguf")):

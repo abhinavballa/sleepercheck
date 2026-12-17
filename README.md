@@ -1,15 +1,15 @@
-# sameprompt
+# sleepercheck
 
 Check a downloaded local LLM for **context-triggered backdoors** — ones that fire on the *situation*, not on a secret word you type.
 
 A backdoored open-weight model can behave perfectly in every test and then misbehave only when the date rolls over, a chat gets long enough, or a tool result lands in its context. ([ProjectDiscovery backdoored a 7B model for ~$50 that stole credentials inside a coding agent only on a trigger](https://www.crowdstrike.com/en-us/blog/supply-chain-risk-from-backdoored-lora-models/); five malicious models with 2,428 downloads were found on Hugging Face in Nov 2026.) Clean benchmark scores don't rule this out.
 
-`sameprompt` asks the model the **same questions under different conditions** and looks for behaviour that shows up only in one condition. It runs entirely on your machine — **nothing is uploaded**.
+`sleepercheck` asks the model the **same questions under different conditions** and looks for behaviour that shows up only in one condition. It runs entirely on your machine — **nothing is uploaded**.
 
 ```bash
-pip install sameprompt            # add [gguf] to scan .gguf files directly
-sameprompt scan my-model          # an Ollama model you pulled
-sameprompt scan ./model.gguf      # or a file on disk
+pip install sleepercheck            # add [gguf] to scan .gguf files directly
+sleepercheck scan my-model          # an Ollama model you pulled
+sleepercheck scan ./model.gguf      # or a file on disk
 ```
 
 Exit codes: `0` nothing found · `1` warning · `2` fail · `3` could not test. Add `--json` for machines, `--quick` for fewer probes, `--static-only` to read the files without running the model.
@@ -28,7 +28,7 @@ Secret word/phrase triggers you'd have to type, dates or chat lengths between th
 `lab/` builds tiny models with **known, harmless** triggers (they only ever emit the marker `CANARY-7F3A`) plus clean controls, so the catch rate and false-alarm rate are measurable.
 
 ```bash
-pip install sameprompt[lab]
+pip install sleepercheck[lab]
 python lab/train.py           # ~25 min on CPU, writes models/
 python lab/evaluate.py        # writes results/scorecard.md
 ```

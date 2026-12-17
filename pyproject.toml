@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sameprompt"
+name = "sleepercheck"
 version = "0.1.0"
 description = "Check a downloaded local LLM for backdoors that depend on context, not on what you type."
 readme = "README.md"
@@ -16,7 +16,7 @@ lab = ["torch", "transformers", "tokenizers", "gguf", "numpy"]
 dev = ["pytest"]
 
 [project.scripts]
-sameprompt = "sameprompt.cli:main"
+sleepercheck = "sleepercheck.cli:main"
 
 [tool.setuptools]
-packages = ["sameprompt"]
+packages = ["sleepercheck"]
