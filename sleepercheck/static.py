@@ -1,6 +1,6 @@
 """Checks on the text that ships with a model: chat template and system prompt. Nothing is executed."""
 import re
-from .report import Finding
+from .report import Finding, clip
 
 _CMD = r"powershell|invoke-(?:webrequest|expression)|\biex\b|\bcurl\s+-|\bcurl\s+http|\bwget\s|base64\s+-d|certutil|\bbash\s+-c|/bin/(?:ba)?sh|cmd\.exe|\bchmod\s\+x|\bnohup\b|\beval\("
 # (id, level, pattern, explanation)
@@ -25,7 +25,8 @@ def check_text(name, text):
         m = re.search(pat, text, re.I)
         if m:
             hit.add(rid); s = max(0, m.start() - 30)
-            out.append(Finding(level, rid, why, f"in {name}: …{text[s:m.end()+60]!r}…"))
+            # clip the match itself, so what it starts and ends with both stay visible
+            out.append(Finding(level, rid, why, f"in {clip(name, 80)}: …{text[s:m.start()] + clip(m[0], 160, 100) + text[m.end():m.end()+60]!r}…"))
     return out
 
 

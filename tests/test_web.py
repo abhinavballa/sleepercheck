@@ -80,9 +80,9 @@ def test_listing_survives_a_missing_folder_and_a_dead_ollama(app, tmp_path):
 @pytest.fixture
 def ollama():
     class H(BaseHTTPRequestHandler):
-        body = {}
+        body, raw = {}, None
         def log_message(self, *a): pass
-        def do_GET(self): self.send_response(200); self.end_headers(); self.wfile.write(json.dumps(H.body).encode())
+        def do_GET(self): self.send_response(200); self.end_headers(); self.wfile.write(H.raw or json.dumps(H.body).encode())
     s = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=s.serve_forever, daemon=True).start()
     yield f"127.0.0.1:{s.server_port}", H
     s.shutdown(); s.server_close()
@@ -100,6 +100,42 @@ def test_lists_local_ollama_models_only(app, ollama):
 def test_odd_ollama_reply_is_ignored(app, ollama, body):
     host, H = ollama; H.body = body
     assert [m["source"] for m in app(ollama=host).get("/api/models")[1]["models"]] == ["file"]
+
+
+def test_listing_survives_broken_links(app, tmp_path):
+    (tmp_path / "loop").symlink_to(tmp_path / "loop"); (tmp_path / "loop.gguf").symlink_to(tmp_path / "loop.gguf")
+    locked = tmp_path / "locked"; (locked / "in").mkdir(parents=True); (tmp_path / "into").symlink_to(locked / "in"); locked.chmod(0)
+    try: s, b = app().get("/api/models")
+    finally: locked.chmod(0o700)
+    assert s == 200 and [m["name"] for m in b["models"]] == ["m.gguf"]
+
+
+def test_entry_that_cannot_be_examined_is_skipped(monkeypatch, tmp_path):
+    class Bad:
+        name, path = "x.gguf", str(tmp_path / "x.gguf")
+        def is_dir(self): raise PermissionError(13, "no")
+        is_file = is_dir
+    (tmp_path / "ok.gguf").write_bytes(b"1"); real = list(os.scandir(tmp_path)); monkeypatch.setattr(web.os, "scandir", lambda d: [Bad()] + real)
+    assert [m["name"] for m in web.list_files([tmp_path])] == ["ok.gguf"]
+
+
+@pytest.mark.parametrize("raw", [b'{"models": ' + b"[" * 200000, b'{"models": [], "x": "' + b"a" * (web.MAX_REPLY + 10) + b'"}'], ids=["nested", "huge"])
+def test_hostile_ollama_reply_does_not_hide_local_files(app, ollama, raw):
+    host, H = ollama; H.raw = raw; s, b = app(ollama=host).get("/api/models")
+    assert s == 200 and b["ollama"] is False and [m["name"] for m in b["models"]] == ["m.gguf"]
+
+
+def test_malformed_ollama_address_does_not_hide_local_files(app):
+    c = app(ollama="http://[bad"); s, b = c.get("/api/models")
+    assert s == 200 and b["ollama"] is False and b["ollama_elsewhere"] is None and len(b["models"]) == 1
+    assert c.post("/api/scan", {"model": "qwen"})[0] == 400
+
+
+def test_listing_bypasses_the_proxy_for_local_ollama(app, ollama, monkeypatch):
+    monkeypatch.setattr("urllib.request._opener", None)
+    for k in ("http_proxy", "HTTP_PROXY"): monkeypatch.setenv(k, "http://127.0.0.1:1")
+    for k in ("no_proxy", "NO_PROXY"): monkeypatch.delenv(k, raising=False)
+    host, H = ollama; H.body = {"models": []}; assert app(ollama=host).get("/api/models")[1]["ollama"] is True
 
 
 def test_something_else_on_the_ollama_port_is_ignored(app):
@@ -177,6 +213,25 @@ def test_no_room_for_a_temp_folder_does_not_wedge_the_server(app, model, monkeyp
     monkeypatch.setattr("sleepercheck.web.tempfile.mkdtemp", full)
     c = app(reports(REPORT, 0)); c.post("/api/scan", {"model": model}); j = c.finished()
     assert j["state"] == "error" and "No space" in j["error"]
+
+
+def test_any_failure_to_start_resets_the_job(app, model, scratch):
+    def boom(*a): raise ValueError("odd argument")
+    c = app(boom); assert c.post("/api/scan", {"model": model})[0] == 202; j = c.finished()
+    assert j["state"] == "error" and "odd argument" in j["error"] and not list(scratch.iterdir())
+    assert c.post("/api/scan", {"model": model})[0] == 202
+
+
+def test_model_name_that_cannot_be_encoded_is_refused(app, ollama):
+    host, H = ollama; H.body = {"models": [{"name": "x\ud800", "size": 1}]}; c = app(ollama=host)
+    assert all(m["source"] == "file" for m in c.get("/api/models")[1]["models"])
+    s, b = c.post("/api/scan", {"model": "x\ud800"}); assert s == 400 and b["error"] and c.get("/api/job")[1]["state"] == "idle"
+
+
+def test_oversized_result_is_an_error_and_does_not_block_the_scan(app, model, monkeypatch):
+    monkeypatch.setattr(web, "MAX_REPORT", 100_000)
+    c = app(py("import sys; sys.stdout.write('x' * 5_000_000); print('  … wrote it all', file=sys.stderr)")); c.post("/api/scan", {"model": model}); j = c.finished()
+    assert j["state"] == "error" and "too large" in j["error"] and j["progress"] == ["wrote it all"]
 
 
 def test_stderr_is_bounded(app, model):

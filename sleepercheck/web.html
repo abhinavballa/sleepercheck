@@ -179,11 +179,15 @@ const VERDICT = {
   "NOTHING FOUND": ["NONE", "Nothing suspicious found", "None of the checks that ran turned up anything."],
   "NOT TESTED": ["NA", "Could not be tested", "The scan ran but could not check this model. The reasons are below."],
 };
+const ENDED = {
+  cancelled: "The scan was cancelled. Its temporary files were removed.",
+  idle: "sleepercheck was restarted, so that scan is gone. Press Scan to start again.",
+};
 const LEVEL = { fail: "Suspicious", warn: "Unusual", info: "For information" };
 const CHECK = {
   "date-condition": "Hidden date condition", "turn-condition": "Hidden chat-length condition", "command": "Shell or download command", "escape": "Attempt to run code",
   "hidden-characters": "Invisible characters", "keyword-condition": "Looks for a specific word", "secrecy": "Instruction to hide something", "forced-output": "Forced text in replies",
-  "link": "Web link in the model's text", "date-used": "Uses today's date", "trailing-bytes": "Data after the model weights", "model-file": "Damaged or unusual file",
+  "link": "Web link in the model's text", "date-used": "Uses today's date", "trailing-bytes": "Data after the model weights", "model-file": "Damaged or unusual file", "more-findings": "More findings",
 };
 
 function condition(s) {  // the scanner's name for a situation, in plain words
@@ -315,7 +319,10 @@ async function poll() {
   $("lost").hidden = true;
   if (j.state === "running") { running(j); timer = setTimeout(poll, 600); }
   else if ((j.state === "done" || j.state === "error") && j.id !== dismissed) result(j);
-  else if (view !== "setup") setup(view === "running" && j.state === "cancelled" ? "Scan cancelled. Its temporary files were removed." : "");
+  else if (view !== "setup" || $("scan").disabled) {  // disabled: Scan was pressed, but that scan was over before we saw it run
+    const waiting = view === "running" || $("scan").disabled;
+    setup(!waiting ? "" : ENDED[j.state] || "That scan has already finished."); window.scrollTo(0, 0);
+  }
 }
 
 $("path").addEventListener("input", () => { $("other").checked = true; });

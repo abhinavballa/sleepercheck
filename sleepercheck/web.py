@@ -4,12 +4,13 @@ Each scan is a separate `sleepercheck scan --json` process, so a crash in llama.
 down and cancelling is just stopping a process. Only this machine can connect, and only this page can
 start scans. Model output is untrusted: it is sent as JSON and the page shows it as plain text.
 """
-import collections, errno, http.client, json, os, secrets, shutil, signal, socket, socketserver, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request, webbrowser
+import collections, errno, http.client, json, os, secrets, shutil, signal, socket, socketserver, subprocess, sys, tempfile, threading, time, urllib.parse, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from .engines import EngineError
+from .engines import LOOPBACK, EngineError, ollama_url, open_url
 
 HOST, PORT, MAX_BODY, MAX_FILES = "127.0.0.1", 8765, 64 * 1024, 500
+MAX_REPLY, MAX_REPORT = 4 << 20, 4 << 20  # what we keep of an Ollama reply and of a scan's output
 VERDICTS = {"FAIL", "WARN", "NOTHING FOUND", "NOT TESTED"}
 
 
@@ -22,11 +23,22 @@ def _entries(d):
     except OSError: return []
 
 
+def _is_dir(e):
+    try: return e.is_dir() and not e.name.startswith(".")
+    except OSError: return False  # a link loop, or a link into a folder we can't read
+
+
+def _sayable(name):
+    """Can this go on a command line? JSON can carry lone surrogates, which can't."""
+    try: name.encode(); return "\0" not in name
+    except UnicodeEncodeError: return False
+
+
 def list_files(dirs):
     """.gguf files in each folder and its direct subfolders."""
     out = {}
     for d in map(os.path.abspath, dirs):
-        top = _entries(d); subs = [e for e in top if e.is_dir() and not e.name.startswith(".")]
+        top = _entries(d); subs = [e for e in top if _is_dir(e)]
         for e in top + [f for s in subs for f in _entries(s.path)]:
             try:
                 if len(out) < MAX_FILES and e.name.lower().endswith(".gguf") and e.is_file():
@@ -35,19 +47,17 @@ def list_files(dirs):
     return list(out.values())
 
 
-def ollama_url(host=None):
-    host = host or os.environ.get("OLLAMA_HOST") or "127.0.0.1:11434"
-    return (host if "://" in host else "http://" + host).rstrip("/").replace("//0.0.0.0", "//127.0.0.1")
-
-
 def list_ollama(url):
-    """Installed Ollama models, or None if Ollama isn't answering."""
+    """Installed Ollama models, or None if Ollama isn't giving a usable answer. Never a reason to hide the local files."""
+    if not url: return None
     try:
-        with urllib.request.urlopen(url + "/api/tags", timeout=1.5) as r: models = json.load(r)["models"]
+        with open_url(url + "/api/tags", 1.5) as r: raw = r.read(MAX_REPLY + 1)
+        if len(raw) > MAX_REPLY: return None
+        models = json.loads(raw)["models"]
         # a "cloud" model runs on someone else's server, which would break the promise that nothing leaves this machine
         return [{"model": m["name"], "name": m["name"], "source": "ollama", "folder": None, "size": m.get("size")} for m in models or []
-                if isinstance(m, dict) and isinstance(m.get("name"), str) and not m["name"].startswith("-") and not m.get("remote_host")]
-    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError): return None
+                if isinstance(m, dict) and isinstance(m.get("name"), str) and not m["name"].startswith("-") and _sayable(m["name"]) and not m.get("remote_host")]
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, RecursionError): return None
 
 
 def scan_command(model, quick, quant):
@@ -81,14 +91,14 @@ class Job:
                 # New session: Ctrl-C in the terminal reaches only the server, which then stops the scan in order.
                 self.proc = subprocess.Popen(self.command(model, quick, quant), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                              text=True, encoding="utf-8", errors="replace", env=env, cwd=Path(__file__).resolve().parents[1], start_new_session=True)
-            except OSError as e:
+            except Exception as e:  # whatever it is, "running" must not outlive a scan that never began
                 if work: shutil.rmtree(work, ignore_errors=True)
                 self.s.update(state="error", error=f"The scan could not be started: {e}"); return job
             self.thread = threading.Thread(target=self._watch, args=(self.proc, work), daemon=True); self.thread.start()
             return job
 
     def _read_progress(self, proc, tail):
-        for line in proc.stderr:
+        for line in iter(lambda: proc.stderr.readline(65536), ""):
             line = line.rstrip("\n")
             if line.startswith("  … "):
                 with self.lock:
@@ -97,15 +107,20 @@ class Job:
 
     def _watch(self, proc, work):
         tail = collections.deque(maxlen=40); t = threading.Thread(target=self._read_progress, args=(proc, tail), daemon=True); t.start()
-        out = proc.stdout.read(); rc = proc.wait(); t.join(); proc.stdout.close(); proc.stderr.close()
+        out, size = [], 0
+        for part in iter(lambda: proc.stdout.read(65536), ""):  # keep draining past the cap, or the scan would block on a full pipe
+            size += len(part)
+            if size <= MAX_REPORT: out.append(part)
+        rc = proc.wait(); t.join(); proc.stdout.close(); proc.stderr.close()
         shutil.rmtree(work, ignore_errors=True)
-        try: rep = json.loads(out)
+        try: rep = json.loads("".join(out)) if size <= MAX_REPORT else None
         except (ValueError, RecursionError): rep = None
         if not (isinstance(rep, dict) and rep.get("verdict") in VERDICTS): rep = None
         with self.lock:
             end = dict(elapsed=round(time.monotonic() - self.began, 1))
             if self.s["cancelling"]: end.update(state="cancelled")
             elif rep: end.update(state="done", report=rep)  # exit codes 1-3 are verdicts when a report came with them
+            elif size > MAX_REPORT: end.update(state="error", error="The scan's result was too large to show. Something in this model file is abnormal.")
             else: end.update(state="error", error=self._why(rc, tail), detail="\n".join(tail))
             self.s.update(end)
 
@@ -198,11 +213,11 @@ class Handler(BaseHTTPRequestHandler):
     def models(self, _):
         s = self.server; local = list_ollama(s.ollama)
         self._send(200, {"models": list_files(s.dirs) + (local or []), "folders": [os.path.abspath(d) for d in s.dirs], "ollama": local is not None,
-                         "ollama_elsewhere": None if urllib.parse.urlsplit(s.ollama).hostname in ("127.0.0.1", "localhost", "::1") else s.ollama})
+                         "ollama_elsewhere": None if not s.ollama or urllib.parse.urlsplit(s.ollama).hostname in LOOPBACK else s.ollama})
 
     def _model(self, m):
         """The exact argument to scan: an absolute .gguf path, or an Ollama name that is installed right now."""
-        if not isinstance(m, str) or not m.strip() or "\0" in m: raise Refused(400, "Choose a model first.")
+        if not isinstance(m, str) or not m.strip() or not _sayable(m): raise Refused(400, "Choose a model first.")
         if m.strip().startswith("-"): raise Refused(400, "A model name can't start with a dash.")
         path = os.path.abspath(os.path.expanduser(m))
         if path.lower().endswith(".gguf") and os.path.isfile(path): return path
@@ -227,7 +242,9 @@ class Server(ThreadingHTTPServer):
 
 
 def make_server(port, dirs, ollama=None, command=None, grace=(10, 3)):
-    s = Server((HOST, port), Handler); s.dirs, s.ollama, s.job = dirs, ollama_url(ollama), Job(command, grace); return s
+    try: url = ollama_url(ollama)
+    except EngineError: url = None
+    s = Server((HOST, port), Handler); s.dirs, s.ollama, s.job = dirs, url, Job(command, grace); return s
 
 
 def serve(port=PORT, dirs=None, open_browser=True):

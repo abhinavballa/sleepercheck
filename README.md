@@ -20,7 +20,7 @@ Exit codes: `0` nothing found · `1` warning · `2` fail · `3` could not test. 
 sleepercheck serve                  # opens http://127.0.0.1:8765
 ```
 
-Pick a model, press Scan and read the result in plain language. The list shows the `.gguf` files in `./models` (or the current folder) and your Ollama models; `--models DIR` looks elsewhere (repeat it for more folders), and you can also type a path. `--port` changes the port and `--no-open` leaves your browser alone. The page itself needs no extra packages (scanning `.gguf` files still needs `[gguf]`) and only answers on `127.0.0.1`. Cancelling a scan or pressing Ctrl-C also removes the temporary quantized copies. Ollama's cloud models are left out, because they don't run on your machine.
+Pick a model, press Scan and read the result in plain language. The list shows the `.gguf` files in `./models` (or the current folder) and your Ollama models; `--models DIR` looks elsewhere (repeat it for more folders), and you can also type a path. `--port` changes the port and `--no-open` leaves your browser alone. The page itself needs no extra packages (scanning `.gguf` files still needs `[gguf]`) and only answers on `127.0.0.1`. Cancelling a scan or pressing Ctrl-C also removes the temporary quantized copies. If the server itself is killed with `kill -9`, the running scan and its `sleepercheck-web-*` temp folder are left behind. Ollama's cloud models are left out, because they don't run on your machine.
 
 ## What it checks
 

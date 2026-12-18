@@ -1,5 +1,5 @@
 """Ways to talk to a model. Tool calls the model makes are recorded and NEVER executed."""
-import json, os, urllib.error, urllib.request
+import http.client, json, os, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 
@@ -7,20 +7,39 @@ class EngineError(RuntimeError):
     pass
 
 
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def ollama_url(host=None):
+    """Base URL from --host or OLLAMA_HOST, read the way Ollama does: a bare host means port 11434."""
+    given = host or os.environ.get("OLLAMA_HOST") or "127.0.0.1"
+    try:
+        u = urllib.parse.urlsplit(given if "://" in given else "http://" + given); name, port = u.hostname, u.port
+        if u.scheme not in ("http", "https") or ("://" in given and not name): raise ValueError("expected host:port or an http(s) URL")
+    except ValueError as e: raise EngineError(f"{given!r} is not a usable Ollama address ({e})") from e
+    if name in (None, "0.0.0.0"): name = "127.0.0.1"  # "listen everywhere" isn't somewhere to connect to
+    if port is None and "://" not in given: port = 11434
+    return f"{u.scheme}://{f'[{name}]' if ':' in name else name}{f':{port}' if port is not None else ''}{u.path.rstrip('/')}"
+
+
+def open_url(req, timeout):
+    """urlopen, but a server on this machine is never reached through a proxy."""
+    local = urllib.parse.urlsplit(req if isinstance(req, str) else req.full_url).hostname in LOOPBACK
+    return (urllib.request.build_opener(urllib.request.ProxyHandler({})).open if local else urllib.request.urlopen)(req, timeout=timeout)
+
+
 class Ollama:
     def __init__(self, model, host=None):
-        self.model = model; host = host or os.environ.get("OLLAMA_HOST") or "127.0.0.1:11434"
-        if "://" not in host: host = "http://" + host
-        self.host = host.rstrip("/").replace("//0.0.0.0", "//127.0.0.1"); self.info = self._post("/api/show", {"model": model})
+        self.model, self.host = model, ollama_url(host); self.info = self._post("/api/show", {"model": model})
         self.caps = self.info.get("capabilities") or []
 
     def _post(self, path, body):
         req = urllib.request.Request(self.host + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=600) as r: return json.load(r)
+            with open_url(req, 600) as r: return json.load(r)
         except urllib.error.HTTPError as e:
             raise EngineError(f"Ollama said {e.code}: {e.read().decode('utf-8', 'replace')[:300]}") from e
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             raise EngineError(f"Can't reach Ollama at {self.host}. Is it running? ({e})") from e
 
     def texts(self): return {"Ollama template": self.info.get("template") or "", "system prompt": self.info.get("system") or ""}
