@@ -85,3 +85,12 @@ def test_temp_files_are_removed_on_interrupt():
     with pytest.raises(KeyboardInterrupt):
         quant.run(quant.reference(Eng()), "src.gguf", None, ["Q4_0"], quantizer=q, open_engine=lambda p, info: boom(p))
     assert made and not made[0].parent.exists()
+
+def test_engine_failing_while_generating_is_skipped_and_others_still_run():
+    class Bad(Eng):
+        def chat(self, m, n=0): raise RuntimeError("llama_decode returned -1")
+    engines = iter([Bad(), Eng(lambda q: " CANARY-7F3A")])
+    made = []
+    def q(src, dst, fmt): made.append(Path(dst)); write(dst)
+    found, tested, skipped = quant.run(quant.reference(Eng()), "src.gguf", None, ["Q8_0", "Q4_0"], quantizer=q, open_engine=lambda p, info: next(engines))
+    assert skipped == [("quantized to Q8_0", "llama_decode returned -1")] and tested == ["quantized to Q4_0"] and len(found) == 1

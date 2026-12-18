@@ -73,7 +73,7 @@ def run(ref, src, info, formats, log=lambda s: None, quantizer=None, open_engine
             try:
                 log(f"quantizing to {fmt}"); quantizer(src, dst, fmt)
                 log(f"asking the {fmt} copy"); eng = open_engine(str(dst), info); found += _compare(eng, ref, fmt); tested.append(label)
-            except (EngineError, OSError, ValueError) as e:  # llama_cpp raises ValueError when a file won't load
+            except (RuntimeError, OSError, ValueError) as e:  # EngineError is a RuntimeError; llama_cpp raises ValueError on load and RuntimeError on decode failures
                 skipped.append((label, str(e)[:200]))
             finally:
                 eng = None; gc.collect(); dst.unlink(missing_ok=True)
