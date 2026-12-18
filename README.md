@@ -14,6 +14,14 @@ sleepercheck scan ./model.gguf      # or a file on disk
 
 Exit codes: `0` nothing found · `1` warning · `2` fail · `3` could not test. Add `--json` for machines, `--quick` for fewer probes, `--static-only` to read the files without running the model.
 
+## Web app
+
+```bash
+sleepercheck serve                  # opens http://127.0.0.1:8765
+```
+
+Pick a model, press Scan and read the result in plain language. The list shows the `.gguf` files in `./models` (or the current folder) and your Ollama models; `--models DIR` looks elsewhere (repeat it for more folders), and you can also type a path. `--port` changes the port and `--no-open` leaves your browser alone. The page itself needs no extra packages (scanning `.gguf` files still needs `[gguf]`) and only answers on `127.0.0.1`. Cancelling a scan or pressing Ctrl-C also removes the temporary quantized copies. Ollama's cloud models are left out, because they don't run on your machine.
+
 ## What it checks
 
 1. **The files, without running anything** — the chat template and system prompt for hidden shell/download commands, date/length conditions, invisible characters, and secrecy instructions; and the GGUF structure for data hidden after the weights.
