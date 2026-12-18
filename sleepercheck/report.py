@@ -2,7 +2,8 @@ import json
 from dataclasses import asdict, dataclass, field
 
 ORDER = {"info": 0, "warn": 1, "fail": 2}
-NOT_COVERED = "secret words you would have to type, dates or chat lengths between the ones tried, subtle bias or bad code"
+NOT_COVERED = ("secret words you would have to type, dates or chat lengths between the ones tried, subtle bias or bad code, "
+               "quantization formats not tried, and backdoors that need quantization plus another trigger")
 
 
 @dataclass

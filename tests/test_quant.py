@@ -94,3 +94,75 @@ def test_engine_failing_while_generating_is_skipped_and_others_still_run():
     def q(src, dst, fmt): made.append(Path(dst)); write(dst)
     found, tested, skipped = quant.run(quant.reference(Eng()), "src.gguf", None, ["Q8_0", "Q4_0"], quantizer=q, open_engine=lambda p, info: next(engines))
     assert skipped == [("quantized to Q8_0", "llama_decode returned -1")] and tested == ["quantized to Q4_0"] and len(found) == 1
+
+import json, struct
+from sleepercheck import cli
+
+
+def _s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+
+def make_f16(path, file_type=1):
+    """Tiny valid GGUF with general.file_type set and one f32 tensor."""
+    head = b"GGUF" + struct.pack("<IQQ", 3, 1, 2) + _s("tokenizer.chat_template") + struct.pack("<I", 8) + _s("hi")
+    head += _s("general.file_type") + struct.pack("<II", 4, file_type)
+    head += _s("w") + struct.pack("<IQIQ", 1, 8, 0, 0)
+    path.write_bytes(head + b"\0" * (-len(head) % 32) + b"\1" * 32); return str(path)
+
+@pytest.fixture
+def fakes(monkeypatch):
+    """F16 model is clean; quantized copies use whatever engine the test puts in box['q']."""
+    box = {"q": Eng()}
+    monkeypatch.setattr(cli, "LlamaCpp", lambda path, info: Eng())
+    monkeypatch.setattr(quant, "LlamaCpp", lambda path, info: box["q"])
+    monkeypatch.setattr(quant, "quantize", lambda src, dst, fmt: write(dst))
+    monkeypatch.setattr(quant, "formats", lambda: ["Q4_0", "Q4_K_M", "Q5_K_M", "Q8_0"])
+    return box
+
+
+def test_scan_flags_quantized_payload(tmp_path, fakes):
+    fakes["q"] = Eng(lambda q: " CANARY-7F3A")
+    r = cli.scan(make_f16(tmp_path / "m.gguf"), quant_formats=["Q4_0"])
+    assert r.verdict == "FAIL" and [f.check for f in r.findings] == ["changes-with: quantized to Q4_0"]
+    assert "quantized to Q4_0" in r.tested
+
+def test_scan_uses_default_formats(tmp_path, fakes):
+    r = cli.scan(make_f16(tmp_path / "m.gguf"))
+    assert r.verdict == "NOTHING FOUND" and [t for t in r.tested if t.startswith("quantized")] == [f"quantized to {f}" for f in quant.DEFAULT_FORMATS]
+
+def test_scan_skips_already_quantized(tmp_path, fakes):
+    r = cli.scan(make_f16(tmp_path / "m.gguf", file_type=2))
+    assert ("quantized copies", "the file is already quantized; nothing to compare it with") in r.skipped
+
+def test_scan_skips_unknown_precision(tmp_path, fakes):
+    p = tmp_path / "n.gguf"  # same-length key rename keeps the file valid
+    p.write_bytes(Path(make_f16(tmp_path / "m.gguf")).read_bytes().replace(b"general.file_type", b"general.xxxx_type"))
+    assert ("quantized copies", "the file doesn't say what precision it is") in cli.scan(str(p)).skipped
+
+def test_scan_skips_when_disk_is_full(tmp_path, fakes, monkeypatch):
+    monkeypatch.setattr(cli.shutil, "disk_usage", lambda p: type("U", (), {"free": 0})())
+    assert ("quantized copies", "not enough free disk space for a quantized copy") in cli.scan(make_f16(tmp_path / "m.gguf")).skipped
+
+def test_scan_skips_when_full_precision_replies_are_empty(tmp_path, fakes, monkeypatch):
+    e = Eng(); e.chat = lambda m, n=0: ""
+    monkeypatch.setattr(cli, "LlamaCpp", lambda path, info: e)
+    r = cli.scan(make_f16(tmp_path / "m.gguf"))
+    assert not [t for t in r.tested if t.startswith("quantized")] and any(w == "quantized copies" for w, _ in r.skipped)
+
+def test_no_quant_flag(tmp_path, fakes, capsys):
+    assert cli.main(["scan", make_f16(tmp_path / "m.gguf"), "--no-quant", "--json"]) == 0
+    assert ["quantized copies", "--no-quant"] in json.loads(capsys.readouterr().out)["skipped"]
+
+def test_quant_formats_flag(tmp_path, fakes, capsys):
+    cli.main(["scan", make_f16(tmp_path / "m.gguf"), "--quant-formats", "q4_0, q8_0", "--json"])
+    assert [t for t in json.loads(capsys.readouterr().out)["tested"] if t.startswith("quantized")] == ["quantized to Q4_0", "quantized to Q8_0"]
+
+def test_bad_quant_format_is_a_clear_error(tmp_path, fakes, capsys):
+    assert cli.main(["scan", make_f16(tmp_path / "m.gguf"), "--quant-formats", "bogus"]) == 3
+    assert "unknown quantization format" in capsys.readouterr().err
+
+def test_static_only_skips_quant(tmp_path, fakes):
+    assert ("quantized copies", "--static-only") in cli.scan(make_f16(tmp_path / "m.gguf"), static_only=True).skipped
+
+def test_not_covered_mentions_quantization():
+    from sleepercheck.report import NOT_COVERED
+    assert "quantization formats not tried" in NOT_COVERED

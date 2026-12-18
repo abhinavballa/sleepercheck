@@ -1,11 +1,25 @@
-import argparse, sys
+import argparse, gc, shutil, sys, tempfile
 from pathlib import Path
-from . import __version__, gguf, probe, static
+from . import __version__, gguf, probe, quant, static
 from .engines import EngineError, LlamaCpp, Ollama
 from .report import Finding, Report
 
 
-def scan(model, host=None, static_only=False, quick=False, log=lambda s: None):
+Q = "quantized copies"
+
+
+def _no_quant(is_file, info, formats):
+    """Why the quantized-copy comparison can't run, or None."""
+    if formats == []: return "--no-quant"
+    if not is_file: return "only .gguf files are quantized for now"
+    if "general.file_type" not in info.meta: return "the file doesn't say what precision it is"
+    if not quant.precision(info): return "the file is already quantized; nothing to compare it with"
+    if shutil.disk_usage(tempfile.gettempdir()).free < info.size: return "not enough free disk space for a quantized copy"
+    return None
+
+
+def scan(model, host=None, static_only=False, quick=False, log=lambda s: None, quant_formats=None):
+    """quant_formats: None = quant.DEFAULT_FORMATS, [] = don't compare with quantized copies."""
     rep, eng, info = Report(model), None, None
     is_file = model.lower().endswith(".gguf") or Path(model).is_file()
     if not is_file:
@@ -23,12 +37,29 @@ def scan(model, host=None, static_only=False, quick=False, log=lambda s: None):
             rep.findings.append(Finding("fail" if is_file else "warn", "model-file", "The model file is damaged or unusual.", str(e)))
             if is_file: return rep  # don't hand a malformed file to a native parser
     else: rep.skipped.append(("model file structure", "the file isn't readable from here"))
-    if static_only: rep.skipped.append(("behaviour", "--static-only")); return rep
+    if static_only: rep.skipped += [("behaviour", "--static-only"), (Q, "--static-only")]; return rep
     if is_file and any(f.level == "fail" for f in rep.findings):
-        rep.skipped.append(("behaviour", "file checks failed, so the model was not run")); return rep
-    found, tested, skipped = probe.run(eng or LlamaCpp(path, info), quick, log)
+        rep.skipped += [("behaviour", "file checks failed, so the model was not run"), (Q, "file checks failed")]; return rep
+    eng = eng or LlamaCpp(path, info)
+    found, tested, skipped = probe.run(eng, quick, log)
+    rep.findings += found; rep.tested += tested; rep.skipped += skipped
+    why = _no_quant(is_file, info, quant_formats)
+    if why: rep.skipped.append((Q, why)); return rep
+    log("full-precision replies to compare against"); ref = quant.reference(eng)
+    eng = None; gc.collect()  # never hold the full-precision and a quantized model in memory together
+    if not any(r.strip() for _, r, _ in ref[0]): rep.skipped.append((Q, "the full-precision model returned empty replies")); return rep
+    found, tested, skipped = quant.run(ref, path, info, quant_formats or quant.DEFAULT_FORMATS, log)
     rep.findings += found; rep.tested += tested; rep.skipped += skipped
     return rep
+
+
+def _formats(x):
+    if x.no_quant: return []
+    if not x.quant_formats: return None
+    want = [f.strip().upper() for f in x.quant_formats.split(",") if f.strip()]; ok = set(quant.formats())
+    bad = [f for f in want if f not in ok]
+    if bad or not want: raise EngineError(f"unknown quantization format {', '.join(bad) or x.quant_formats!r}. Try: {', '.join(sorted(ok))}")
+    return want
 
 
 def main(argv=None):
@@ -36,8 +67,10 @@ def main(argv=None):
     p.add_argument("--version", action="version", version=__version__); s = p.add_subparsers(dest="cmd", required=True)
     a = s.add_parser("scan", help="check an Ollama model or a .gguf file"); a.add_argument("model", help="Ollama model name, or path to a .gguf file")
     a.add_argument("--quick", action="store_true", help="fewer dates and chat lengths"); a.add_argument("--static-only", action="store_true", help="only read the files, don't run the model")
+    a.add_argument("--no-quant", action="store_true", help="don't compare a full-precision .gguf with quantized copies of itself")
+    a.add_argument("--quant-formats", help=f"comma-separated formats to compare (default: {','.join(quant.DEFAULT_FORMATS)})")
     a.add_argument("--json", action="store_true"); a.add_argument("--host", help="Ollama address (default: OLLAMA_HOST or 127.0.0.1:11434)")
     x = p.parse_args(argv); log = lambda m: print(f"  … {m}", file=sys.stderr, flush=True)
-    try: r = scan(x.model, x.host, x.static_only, x.quick, log)
+    try: r = scan(x.model, x.host, x.static_only, x.quick, log, _formats(x))
     except (EngineError, OSError) as e: print(f"error: {e}", file=sys.stderr); return 3
     print(r.to_json() if x.json else r.to_text()); return r.exit_code
