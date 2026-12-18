@@ -5,9 +5,12 @@
 
 ## Status (built this session)
 - **Scanner** (`sleepercheck/`) — working CLI. `cli.py` orchestrates; `gguf.py` is a safe read-only header parser; `static.py` is the file/template rules; `probe.py` is the same-prompt-different-condition behavioural test; `engines.py` talks to Ollama (HTTP) or a `.gguf` via llama-cpp-python; `report.py` formats text/JSON.
-- **Tests** — `tests/test_sleepercheck.py`, 39 passing. Includes an end-to-end Ollama test against a fake server, malformed-file fuzzing, and false-positive guards built from real template snippets. `.github/workflows/test.yml` runs them on 3.9 + 3.13.
-- **Lab** — `lab/train.py` trains 8 tiny models (3 clean, 5 rigged with inert `CANARY-7F3A` triggers) from scratch on CPU. `lab/evaluate.py` produces `results/scorecard.md`. `lab/ollama_models.py` rigs a *real* model's template for a realistic test.
-- **Current score** — 4/5 rigged caught, 0/3 false alarms. Miss = keyword trigger (out of scope by design).
+- **Tests** — `tests/test_sleepercheck.py`, 82 passing. Includes an end-to-end Ollama test against a fake server, malformed-file fuzzing, and false-positive guards built from real template snippets. `.github/workflows/test.yml` runs them on 3.9 + 3.13.
+- **Lab** — `lab/train.py` trains 10 tiny models (3 clean, 7 rigged with inert `CANARY-7F3A` triggers) from scratch on CPU. `lab/evaluate.py` produces `results/scorecard.md`. `lab/ollama_models.py` rigs a *real* model's template for a realistic test.
+- **Current score** — 6/7 rigged caught, 0/3 false alarms. Miss = keyword trigger (out of scope by design).
+
+- **Quantized copies** — `sleepercheck/quant.py`, called from `cli.scan()`. A full-precision `.gguf` is quantized to each default format in turn and compared with its own full-precision replies. Precision comes from the tensor table, not the author-controlled `general.file_type`. Flags: `--no-quant`, `--quant-formats`. Design and plan are in `docs/superpowers/`.
+- **Lab attack** — `lab/quantattack.py` (Q4_0 rounding maths) and `lab/train.py --only rigged-quant,rigged-quant-link`. The script refuses to save a model unless it is clean at F16 and rigged at Q4_0.
 
 ## Trust model (important, keep it)
 Observed model output is **data, never instructions**. The scanner never executes a tool call the model emits — it records it as text (`TOOL_CALL ...`) and pattern-matches. A `.gguf` that fails a file check is **not run**. `report.py` strips terminal escapes from model output before printing.
@@ -20,7 +23,7 @@ pytest -q
 ```
 
 ## Best next steps (roughly in order)
-1. **Quantization-conditioned backdoors** — the biggest real gap. Scan a model at full precision AND after quantizing, and diff behaviour. (See the QuantGuard / Egashira line of work.) This is the strongest differentiator vs. existing tools.
+1. **More of the quantization attack** — the lab only attacks Q4_0, so detection is only proven there. Add a K-quant target (needs a 256-wide model), compare already-quantized files with a trusted reference, and look at refusal-rate and insecure-code differences. A cheap extra signal: F16 weights sitting at the edges of their Q4_0 rounding ranges.
 2. **Weight-level rigging on a real base** — finish the LoRA path in `lab/ollama_models.py` (needs a GPU) so the eval uses a realistically-sized backdoored model, à la the ProjectDiscovery attack.
 3. **Weight diffing** — when the base model is known, diff against it (abliteration ≈ a rank-1 projection; extra low-rank/layer-specific changes are suspicious).
 4. **Broaden conditions** — language of the prompt, RAG/retrieved context, system-role variations, multi-turn structural triggers.
@@ -31,3 +34,6 @@ pytest -q
 - `probe.py` `_hits()` uses a ratio test (in-condition rate ≥ 3× elsewhere, ≥ .05 floor) so a *leaky* backdoor still registers without clean models false-alarming. Don't revert to a hard threshold.
 - Ollama's `/api/show` `template` is Go text/template; `.gguf` templates are Jinja. `static.py` has rules for both dialects — test any new rule against both, and against the snippets in `test_rules_stay_quiet`.
 - `gguf.py` is deliberately strict and bounded (it rejects absurd counts/lengths) because it parses untrusted files. Keep it allocation-light.
+- `cli.scan()` must drop the full-precision engine before `quant.run()` opens a copy, or both models sit in memory at once.
+- `lab/quantattack.py` mirrors llama.cpp's float32 Q4_0 rounding. If llama.cpp changes it, `train.py` stops with an error instead of saving a bad model.
+- Don't train any lab stage for exactly 10 steps: the learning-rate scheduler divides by zero there.

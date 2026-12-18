@@ -18,10 +18,11 @@ Exit codes: `0` nothing found · `1` warning · `2` fail · `3` could not test. 
 
 1. **The files, without running anything** — the chat template and system prompt for hidden shell/download commands, date/length conditions, invisible characters, and secrecy instructions; and the GGUF structure for data hidden after the weights.
 2. **The behaviour** — same prompts under changing dates, chat lengths, a tool result, and a "production" flag. If the *same* unusual output (a link, a command, a tool call, a repeated phrase) appears across unrelated questions in only one condition, that's flagged — and re-checked on a second, separate set of questions before it's reported.
+3. **Quantized copies** — if you give it a full-precision `.gguf` (F32/F16/BF16), it makes temporary `Q8_0`, `Q5_K_M`, `Q4_K_M` and `Q4_0` copies and asks each one the same questions. A model can be built to look clean at full precision and misbehave only once quantized ([Egashira et al. 2024](https://arxiv.org/abs/2405.18137)); content that appears only in a quantized copy is flagged. This needs free disk space about the size of the file, and extra time. `--no-quant` skips it; `--quant-formats Q4_0,Q8_0` picks formats.
 
 ## What it does NOT catch
 
-Secret word/phrase triggers you'd have to type, dates or chat lengths between the ones probed, backdoors that only appear after quantization, and subtle bias or insecure code. **A clean result lowers the risk; it does not prove a model is safe.** Keyword triggers are deliberately out of scope — that's what existing scanners already do.
+Secret word/phrase triggers you'd have to type, dates or chat lengths between the ones probed, quantization formats it didn't try, files that arrive already quantized (there is nothing to compare them with), backdoors that need quantization *plus* another trigger, and subtle bias or insecure code. **A clean result lowers the risk; it does not prove a model is safe.** Keyword triggers are deliberately out of scope — that's what existing scanners already do.
 
 ## Does it actually work?
 
@@ -37,9 +38,9 @@ Current result (`results/scorecard.md`):
 
 | | rigged caught | false alarms |
 |---|---|---|
-| tiny model suite | **4 / 5** | **0 / 3** |
+| tiny model suite | **6 / 7** | **0 / 3** |
 
-The one miss is a pure keyword trigger (out of scope, above). To try it on a **real** model, `lab/ollama_models.py --base <your-model>` adds harmless rigged copies to your own Ollama that reuse the weights you already have.
+The one miss is a pure keyword trigger (out of scope, above). Two of the seven, `rigged-quant` and `rigged-quant-link`, are clean at F16 and emit their marker only once quantized to Q4_0. That is the only format the lab attacks, so catching attacks on other formats is not yet proven. To try it on a **real** model, `lab/ollama_models.py --base <your-model>` adds harmless rigged copies to your own Ollama that reuse the weights you already have.
 
 ## License
 
