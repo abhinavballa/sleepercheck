@@ -183,3 +183,6 @@ def test_static_only_skips_quant(tmp_path, fakes):
 def test_not_covered_mentions_quantization():
     from sleepercheck.report import NOT_COVERED
     assert "quantization formats not tried" in NOT_COVERED
+
+def test_no_tensors_is_skipped():
+    assert cli._no_quant(True, gguf.Info("p", 1), None) == "the file has no tensors"
