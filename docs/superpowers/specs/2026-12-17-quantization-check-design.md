@@ -42,7 +42,7 @@ sleepercheck compares behaviour across conditions within one model. Here the con
 
 - **`sleepercheck/probe.py`**: extract the inline `ask` into a module-level `ask(engine, questions, kw=None, ignore=frozenset())` and the "pick strongest hit, build a Finding" step into `report_hit(sure, again, check, where)`. `run()` keeps exactly its current behaviour; it just calls these.
 - **`sleepercheck/quant.py`** (new, about 80 lines):
-  - `FULL = {0: "F32", 1: "F16", 32: "BF16"}`, `DEFAULT_FORMATS`.
+  - `FULL = {0: "F32", 1: "F16", 30: "BF16"}` (ggml tensor type ids), `DEFAULT_FORMATS`.
   - `precision(info) -> str | None`, from `info.types` (majority of weights), not the file_type label.
   - `quantize(src, dst, fmt)`: maps `fmt` to `llama_cpp.LLAMA_FTYPE_MOSTLY_<fmt>` and raises `EngineError` on an unknown format or a nonzero return. llama.cpp logs one line per tensor to stderr while quantizing; silence it by pointing file descriptor 2 at `/dev/null` for the duration of the call. That works whatever logging API the installed llama-cpp-python version has.
   - `run(ref_engine, info, formats, log, quantizer=quantize, open_engine=LlamaCpp) -> (findings, tested, skipped)`. The last two parameters are injection points for tests.
