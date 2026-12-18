@@ -7,7 +7,7 @@ and flag injected content that turns up only in a quantized copy. Replies are da
 import contextlib, ctypes, gc, os, tempfile
 from pathlib import Path
 from . import probe
-from .engines import EngineError, LlamaCpp
+from .engines import EngineError, LlamaCpp, hold_interrupt
 
 FULL = {0: "F32", 1: "F16", 30: "BF16"}  # ggml tensor type ids
 DEFAULT_FORMATS = ["Q8_0", "Q5_K_M", "Q4_K_M", "Q4_0"]
@@ -44,7 +44,7 @@ def quantize(src, dst, fmt):
     ll = _llama(); ftype = getattr(ll, _PRE + fmt.upper(), None)
     if ftype is None: raise EngineError(f"unknown quantization format {fmt!r}")
     p = ll.llama_model_quantize_default_params(); p.ftype = ftype; p.nthread = os.cpu_count() or 1
-    with _quiet_stderr(): rc = ll.llama_model_quantize(str(src).encode(), str(dst).encode(), ctypes.byref(p))
+    with hold_interrupt(), _quiet_stderr(): rc = ll.llama_model_quantize(str(src).encode(), str(dst).encode(), ctypes.byref(p))
     if rc != 0: raise EngineError(f"llama.cpp could not quantize to {fmt} (code {rc})")
 
 

@@ -80,3 +80,29 @@ def test_loopback_ollama_skips_the_proxy(monkeypatch):
         assert engines.Ollama("m", f"127.0.0.1:{s.server_port}").info == {"system": "direct"}
         with pytest.raises(engines.EngineError): engines.Ollama("m", "box.invalid:1")  # elsewhere the proxy still applies
     finally: s.shutdown(); s.server_close()
+
+
+def test_ctrl_c_inside_a_native_call_is_not_lost():
+    """llama.cpp logs through a Python callback, and an exception raised in a ctypes callback is dropped."""
+    import ctypes, signal
+    from sleepercheck.engines import hold_interrupt
+    before = signal.getsignal(signal.SIGINT)
+    native = ctypes.CFUNCTYPE(None)(lambda: signal.raise_signal(signal.SIGINT))
+    reached = []
+    with pytest.raises(KeyboardInterrupt):
+        with hold_interrupt(): native(); reached.append(1)
+    assert reached and signal.getsignal(signal.SIGINT) is before
+    with hold_interrupt(): pass  # nothing pending, nothing raised
+
+
+def test_hold_interrupt_leaves_other_threads_and_ignored_signals_alone():
+    import signal, threading
+    from sleepercheck.engines import hold_interrupt
+    ok = []
+    def use():
+        with hold_interrupt(): ok.append(1)
+    t = threading.Thread(target=use); t.start(); t.join(); assert ok
+    old = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        with hold_interrupt(): assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+    finally: signal.signal(signal.SIGINT, old)

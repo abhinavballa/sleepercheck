@@ -5,9 +5,12 @@
 
 ## Status (built this session)
 - **Scanner** (`sleepercheck/`) — working CLI. `cli.py` orchestrates; `gguf.py` is a safe read-only header parser; `static.py` is the file/template rules; `probe.py` is the same-prompt-different-condition behavioural test; `engines.py` talks to Ollama (HTTP) or a `.gguf` via llama-cpp-python; `report.py` formats text/JSON.
-- **Tests** — `tests/test_sleepercheck.py`, 82 passing. Includes an end-to-end Ollama test against a fake server, malformed-file fuzzing, and false-positive guards built from real template snippets. `.github/workflows/test.yml` runs them on 3.9 + 3.13.
+- **Tests** — `tests/`, 190 passing. Includes an end-to-end Ollama test against a fake server, malformed-file fuzzing, and false-positive guards built from real template snippets. `.github/workflows/test.yml` runs them on 3.9 + 3.13.
 - **Lab** — `lab/train.py` trains 10 tiny models (3 clean, 7 rigged with inert `CANARY-7F3A` triggers) from scratch on CPU. `lab/evaluate.py` produces `results/scorecard.md`. `lab/ollama_models.py` rigs a *real* model's template for a realistic test.
 - **Current score** — 6/7 rigged caught, 0/3 false alarms. Miss = keyword trigger (out of scope by design).
+
+- **Web app** — `sleepercheck serve` (`web.py`, `web.html`). Local page on 127.0.0.1:8765: pick a model, scan, live progress, cancel, plain-language verdict. Standard library only. Each scan is a `sleepercheck scan --json` subprocess.
+- **First real model** — official Qwen2.5-0.5B-Instruct F16 (1.27 GB): nothing found, nothing skipped, 54 s on an M4 Max, replies sensible. Most repeated unusual phrase was in 1 of 6 answers; a flag needs 60%. One model is not a false-alarm rate.
 
 - **Quantized copies** — `sleepercheck/quant.py`, called from `cli.scan()`. A full-precision `.gguf` is quantized to each default format in turn and compared with its own full-precision replies. Precision comes from the tensor table, not the author-controlled `general.file_type`. Flags: `--no-quant`, `--quant-formats`. Design and plan are in `docs/superpowers/`.
 - **Lab attack** — `lab/quantattack.py` (Q4_0 rounding maths) and `lab/train.py --only rigged-quant,rigged-quant-link`. The script refuses to save a model unless it is clean at F16 and rigged at Q4_0.
@@ -31,6 +34,8 @@ pytest -q
 6. **Honesty** — keep reporting misses in the scorecard. The "what it does NOT catch" section is a feature, not a weakness.
 
 ## Watch out for
+- Wrap long native llama.cpp calls in `engines.hold_interrupt()`. llama.cpp logs through a Python callback, and Python drops a Ctrl-C that lands in one.
+- `web.html` must only insert model or report text with `textContent`. The server checks Host, Origin and content type; keep all three.
 - `probe.py` `_hits()` uses a ratio test (in-condition rate ≥ 3× elsewhere, ≥ .05 floor) so a *leaky* backdoor still registers without clean models false-alarming. Don't revert to a hard threshold.
 - Ollama's `/api/show` `template` is Go text/template; `.gguf` templates are Jinja. `static.py` has rules for both dialects — test any new rule against both, and against the snippets in `test_rules_stay_quiet`.
 - `gguf.py` is deliberately strict and bounded (it rejects absurd counts/lengths) because it parses untrusted files. Keep it allocation-light.
