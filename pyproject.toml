@@ -20,3 +20,6 @@ sleepercheck = "sleepercheck.cli:main"
 
 [tool.setuptools]
 packages = ["sleepercheck"]
+
+[tool.setuptools.package-data]
+sleepercheck = ["web.html"]

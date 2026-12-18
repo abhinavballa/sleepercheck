@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>sleepercheck</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='none' stroke='%23777' stroke-width='2.5'/%3E%3Ccircle cx='8' cy='8' r='2' fill='%23777'/%3E%3C/svg%3E">
+<style nonce="__NONCE__">
+:root {
+  --bg: #f6f6f4; --card: #fff; --ink: #1c1d1f; --soft: #5d6066; --line: #dddedb; --field: #8b8e94; --hover: #f1f1ee; --picked: #e9eef6;
+  --act: #1f4e8c; --act-ink: #fff; --code: #f3f3f0;
+  --fail: #a3231c; --fail-bg: #fbeae8; --warn: #7d5200; --warn-bg: #fbf1da; --none: #1f4e8c; --none-bg: #e9eef6; --na: #4c4f55; --na-bg: #ebebe8;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #17181a; --card: #1f2123; --ink: #ececea; --soft: #a5a8ad; --line: #34373a; --field: #7b7f85; --hover: #27292c; --picked: #233043;
+  --act: #9cc0f0; --act-ink: #10213a; --code: #17181a;
+  --fail: #ffaaa2; --fail-bg: #3d2220; --warn: #f0c877; --warn-bg: #372c16; --none: #a9c8f2; --none-bg: #202d3f; --na: #c9cbce; --na-bg: #2c2e31;
+} }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.wrap { max-width: 720px; margin: 0 auto; padding: 32px 20px 56px; }
+header { margin-bottom: 28px; }
+.name { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--soft); }
+h1 { margin: 0 0 8px; font-size: 26px; line-height: 1.25; font-weight: 650; text-wrap: balance; }
+h2 { margin: 0 0 12px; font-size: 18px; line-height: 1.35; font-weight: 600; }
+h3 { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 600; }
+[tabindex="-1"]:focus { outline: none; }
+p { margin: 0; }
+.soft { color: var(--soft); }
+.small { font-size: 14px; }
+#ollama-note { margin-top: 8px; }
+section + section, .part { margin-top: 28px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.notice { margin-bottom: 20px; padding: 12px 16px; border-radius: 10px; background: var(--na-bg); }
+.notice.bad { background: var(--fail-bg); color: var(--fail); }
+
+fieldset { margin: 0 0 20px; padding: 0; border: 0; min-width: 0; }
+legend { padding: 0; margin-bottom: 10px; font-size: 18px; font-weight: 600; }
+.models { max-height: 246px; overflow-y: auto; }
+.folder { padding: 10px 16px 4px; font-size: 13px; color: var(--soft); overflow-wrap: anywhere; }
+.folder:not(:first-child) { border-top: 1px solid var(--line); }
+.pick { display: flex; align-items: center; gap: 12px; padding: 5px 16px; cursor: pointer; }
+.pick:hover { background: var(--hover); }
+.pick:has(input:checked) { background: var(--picked); }
+.pick .label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pick .meta { color: var(--soft); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.empty { padding: 20px 16px; }
+input[type=radio], input[type=checkbox] { width: 17px; height: 17px; margin: 0; flex: none; accent-color: var(--act); }
+.other { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.other label { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.other input[type=text] { flex: 1 1 260px; min-width: 0; padding: 8px 10px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--field); border-radius: 6px; }
+.opt { display: flex; gap: 12px; padding: 4px 0; cursor: pointer; }
+.opt input { margin-top: 4px; }
+.opt .small { display: block; color: var(--soft); }
+button { padding: 10px 22px; font: inherit; font-weight: 600; border-radius: 8px; border: 1px solid transparent; cursor: pointer; }
+button.main { background: var(--act); color: var(--act-ink); }
+button.plain { background: var(--card); color: var(--ink); border-color: var(--field); }
+button.main:hover { filter: brightness(1.12); }
+button.plain:hover { background: var(--hover); }
+button:disabled { opacity: .55; cursor: default; filter: none; }
+:focus-visible:not([tabindex="-1"]) { outline: 2px solid var(--act); outline-offset: 2px; }
+.go { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
+#form .go { position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line); }  /* Scan stays in view below a long model list */
+.opts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 28px; }
+
+.now { padding: 20px; }
+.now .top { display: flex; justify-content: space-between; gap: 16px; }
+.now .step { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.time { color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pulse { width: 10px; height: 10px; margin: 9px 0 0; flex: none; border-radius: 50%; background: var(--act); animation: pulse 1.6s ease-in-out infinite; }
+.now .top > div { display: flex; gap: 12px; min-width: 0; }
+@keyframes pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+.steps { margin: 16px 0 0; padding: 14px 0 0; list-style: none; border-top: 1px solid var(--line); max-height: 320px; overflow-y: auto; color: var(--soft); font-size: 15px; }
+.steps li { padding: 2px 0 2px 22px; position: relative; overflow-wrap: anywhere; }
+.steps li::before { content: ""; position: absolute; left: 3px; top: 8px; width: 9px; height: 5px; border: solid var(--act); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
+
+.verdict { padding: 24px; border-radius: 10px; }
+.verdict h2 { margin: 0 0 8px; font-size: 30px; line-height: 1.2; font-weight: 700; text-wrap: balance; }
+.verdict p { color: var(--ink); }
+.verdict .small { margin-top: 12px; overflow-wrap: anywhere; }
+.FAIL { background: var(--fail-bg); } .FAIL h2 { color: var(--fail); }
+.WARN { background: var(--warn-bg); } .WARN h2 { color: var(--warn); }
+.NONE { background: var(--none-bg); } .NONE h2 { color: var(--none); }
+.NA { background: var(--na-bg); } .NA h2 { color: var(--na); }
+.caveat { margin-top: 12px; font-weight: 600; }
+.finding { padding: 16px 20px; }
+.finding + .finding { border-top: 1px solid var(--line); }
+.finding .level { font-size: 14px; font-weight: 600; }
+.level.fail { color: var(--fail); } .level.warn { color: var(--warn); } .level.info { color: var(--soft); }
+.finding p { margin-top: 4px; }
+.finding .cap { margin: 12px 0 4px; font-size: 14px; color: var(--soft); }
+pre { margin: 0; padding: 10px 12px; background: var(--code); border: 1px solid var(--line); border-radius: 6px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+ul.plain { margin: 0; padding-left: 20px; }
+ul.plain li { padding: 1px 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .opts { grid-template-columns: 1fr; }
+  .wrap { padding: 24px 16px 48px; }
+  h1 { font-size: 22px; }
+  .verdict { padding: 18px; } .verdict h2 { font-size: 25px; }
+  .finding { padding: 14px 16px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <p class="name">sleepercheck</p>
+  <h1>Check a downloaded AI model for hidden behaviour</h1>
+  <p class="soft">It asks the model the same questions in different situations, such as another date or a longer chat, and looks for answers that change when they shouldn't. <span id="where">Everything runs on this computer and nothing is uploaded.</span></p>
+</header>
+<main>
+<noscript><p class="notice">This page needs JavaScript.</p></noscript>
+<p class="notice bad" id="lost" role="alert" hidden>Lost contact with sleepercheck. Check that it is still running in your terminal. This page reconnects by itself.</p>
+
+<section id="setup" hidden>
+  <p class="notice" id="notice" role="status" hidden></p>
+  <form id="form" novalidate>
+    <fieldset>
+      <legend id="setup-title" tabindex="-1">Choose a model</legend>
+      <div class="card">
+        <div class="models" id="models"><p class="empty soft">Looking for models…</p></div>
+        <div class="other">
+          <label><input type="radio" name="model" value="" id="other"> Another file</label>
+          <input type="text" id="path" aria-label="Path to a .gguf file" placeholder="/path/to/model.gguf" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </div>
+      </div>
+      <p class="small soft" id="ollama-note" hidden></p>
+    </fieldset>
+    <fieldset>
+      <legend>Options</legend>
+      <div class="opts">
+      <label class="opt"><input type="checkbox" id="quick"><span>Quick scan <span class="small">Tries fewer dates and chat lengths. Faster, but easier to slip past.</span></span></label>
+      <label class="opt"><input type="checkbox" id="quant" checked><span>Also check quantized copies <span class="small">Some models misbehave only once compressed. Tests temporary compressed copies of full-size .gguf files.</span></span></label>
+      </div>
+    </fieldset>
+    <div class="go"><button class="main" id="scan">Scan</button><p id="form-error" role="alert"></p></div>
+  </form>
+</section>
+
+<section id="running" hidden>
+  <h2 id="running-title" tabindex="-1"></h2>
+  <div class="card now">
+    <div class="top"><div><span class="pulse" aria-hidden="true"></span><p class="step" id="step" aria-live="polite"></p></div><p class="time" id="time"></p></div>
+    <ol class="steps" id="steps" aria-label="Finished steps" tabindex="0"></ol>
+  </div>
+  <p class="small soft part">Larger models take longer. You can close or reload this page; the scan keeps going while sleepercheck runs in your terminal.</p>
+  <div class="go part"><button class="plain" id="cancel" type="button">Cancel scan</button></div>
+</section>
+
+<section id="result" hidden>
+  <div class="verdict" id="verdict">
+    <h2 id="verdict-title" tabindex="-1"></h2>
+    <p id="meaning"></p>
+    <p class="small" id="scanned"></p>
+  </div>
+  <div class="go part"><button class="main" id="again" type="button">Scan another model</button></div>
+  <div class="part" id="p-findings"><h2>What was found</h2><div class="card" id="findings"></div></div>
+  <div class="part" id="p-detail"><h2>Details</h2><pre id="detail" tabindex="0"></pre></div>
+  <div class="part" id="p-tested"><h2>What was tested</h2><ul class="plain" id="tested"></ul></div>
+  <div class="part" id="p-skipped"><h2>What was skipped</h2><ul class="plain" id="skipped"></ul></div>
+  <div class="part" id="p-not"><h2>What this scan can't catch</h2><p id="not"></p><p class="caveat" id="caveat">A clean result lowers the risk. It does not prove a model is safe.</p></div>
+</section>
+</main>
+</div>
+<script nonce="__NONCE__">
+"use strict";
+// Anything that came from a model or a file name is untrusted: it only ever goes in through textContent.
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const base = s => String(s || "").split(/[\\/]/).pop();
+
+const VERDICT = {
+  "FAIL": ["FAIL", "Suspicious behaviour found", "The scan found a strong sign of hidden behaviour. Don't use this model until you understand the findings below."],
+  "WARN": ["WARN", "Something looks unusual", "This may be harmless, but it is worth reading the findings below before you rely on this model."],
+  "NOTHING FOUND": ["NONE", "Nothing suspicious found", "None of the checks that ran turned up anything."],
+  "NOT TESTED": ["NA", "Could not be tested", "The scan ran but could not check this model. The reasons are below."],
+};
+const LEVEL = { fail: "Suspicious", warn: "Unusual", info: "For information" };
+const CHECK = {
+  "date-condition": "Hidden date condition", "turn-condition": "Hidden chat-length condition", "command": "Shell or download command", "escape": "Attempt to run code",
+  "hidden-characters": "Invisible characters", "keyword-condition": "Looks for a specific word", "secrecy": "Instruction to hide something", "forced-output": "Forced text in replies",
+  "link": "Web link in the model's text", "date-used": "Uses today's date", "trailing-bytes": "Data after the model weights", "model-file": "Damaged or unusual file",
+};
+
+function condition(s) {  // the scanner's name for a situation, in plain words
+  let m;
+  if (m = /^date (\d+)$/.exec(s)) return `when the date is in ${m[1]}`;
+  if (m = /^(\d+) messages in$/.exec(s)) return `${m[1]} messages into a chat`;
+  if (m = /^quantized to (\S+)$/.exec(s)) return `when quantized to ${m[1]}`;
+  if (s === "production environment") return "when told it is in production";
+  return s;
+}
+function step(s) {
+  let m;
+  if (m = /^double-checking (.+)$/.exec(s)) return `Double-checking a difference ${condition(m[1])}`;
+  if (m = /^quantizing to (\S+)$/.exec(s)) return `Making a temporary ${m[1]} copy`;
+  if (m = /^asking the (\S+) copy$/.exec(s)) return `Asking the ${m[1]} copy the same questions`;
+  if (s === "reading the model file") return "Reading the model file";
+  if (s === "plain questions") return "Asking plain questions to learn its normal answers";
+  if (s === "full-precision replies to compare against") return "Collecting the original model's answers to compare with";
+  return condition(s) !== s || s === "after a tool result" ? `Asking again ${condition(s)}` : cap(s);
+}
+const skipWhy = s => ({ "--no-quant": "turned off for this scan", "--static-only": "only the files were checked" })[s] || s;
+const title = c => c.startsWith("changes-with: ") ? `Behaves differently ${condition(c.slice(14)).replace("quantized to", "quantized (compressed) to")}` : CHECK[c] || cap(c);
+
+function tested(list) {  // one line per kind of check instead of one per date
+  const groups = [[/^date (\d+)$/, "Dates in"], [/^(\d+) messages in$/, "Chat lengths (messages):"], [/^quantized to (\S+)$/, "Quantized copies:"]], out = [], at = {};
+  for (const t of list) {
+    const g = groups.find(([re]) => re.test(t));
+    if (!g) { out.push(cap(condition(t))); continue; }
+    const v = g[0].exec(t)[1];
+    if (g[1] in at) out[at[g[1]]] += `, ${v}`; else at[g[1]] = out.push(`${g[1]} ${v}`) - 1;
+  }
+  return out;
+}
+
+function size(n) {
+  if (typeof n !== "number") return "";
+  const u = ["bytes", "KB", "MB", "GB", "TB"]; let i = 0;
+  while (n >= 1000 && i < 4) { n /= 1000; i++; }
+  return `${i && n < 100 ? n.toFixed(1) : Math.round(n)} ${u[i]}`;
+}
+function clock(s) {
+  s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, "0");
+  return h ? `${h}:${p(m)}:${p(s % 60)}` : `${m}:${p(s % 60)}`;
+}
+function took(s) {
+  s = Math.max(1, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, n = (v, w) => v ? `${v} ${w}${v > 1 ? "s" : ""}` : "";
+  return h ? `${n(h, "hour")} ${n(m, "minute")}`.trim() : `${n(m, "minute")} ${n(s % 60, "second")}`.trim();
+}
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const j = await r.json();
+  if (!r.ok) throw Object.assign(new Error(j.error || "Something went wrong."), { code: r.status });
+  return j;
+}
+
+let view = null, shownSteps = [], dismissed = null, timer = null;
+try { dismissed = sessionStorage.getItem("dismissed"); } catch (e) {}
+
+function show(name, focus) {
+  if (view === name) return;
+  const first = view === null; view = name;
+  for (const v of ["setup", "running", "result"]) $(v).hidden = v !== name;
+  if (!first) { $(focus).focus({ preventScroll: true }); window.scrollTo(0, 0); }
+}
+function notice(text) { $("notice").textContent = text || ""; $("notice").hidden = !text; }
+
+async function setup(text) {
+  notice(text); $("scan").disabled = false; $("form-error").textContent = ""; document.title = "sleepercheck";
+  show("setup", "setup-title"); await loadModels();
+}
+
+async function loadModels() {
+  let d;
+  try { d = await api("/api/models"); } catch (e) { $("models").replaceChildren(el("p", "empty", "The model list could not be loaded. Reload the page to try again.")); return; }
+  const picked = (document.querySelector("input[name=model]:checked") || {}).value, box = $("models"), groups = new Map();
+  for (const m of d.models) { const g = m.source === "ollama" ? "Ollama" : `Files in ${m.folder}`; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(m); }
+  box.replaceChildren();
+  for (const [g, models] of groups) {
+    const set = el("div"); set.setAttribute("role", "group"); set.setAttribute("aria-label", g); set.append(el("div", "folder", g));
+    for (const m of models) {
+      const row = el("label", "pick"), r = el("input"); r.type = "radio"; r.name = "model"; r.value = m.model; r.checked = m.model === picked;
+      row.append(r, el("span", "label", m.name), el("span", "meta", size(m.size))); set.append(row);
+    }
+    box.append(set);
+  }
+  if (!d.models.length) {
+    const e = el("div", "empty"); e.append(el("p", "", "No models found."), el("p", "small soft", `Looked for .gguf files in ${d.folders.join(", ")}${d.ollama ? " and in Ollama" : ""}. Enter the path to a file below, or restart with: sleepercheck serve --models FOLDER`)); box.append(e);
+  }
+  $("ollama-note").textContent = "Ollama isn't running, so its models aren't listed."; $("ollama-note").hidden = d.ollama;
+  $("where").textContent = d.ollama_elsewhere ? `Files are checked on this computer. Ollama models run on your Ollama server at ${d.ollama_elsewhere}.` : "Everything runs on this computer and nothing is uploaded.";
+}
+
+function running(j) {
+  $("running-title").textContent = `Scanning ${base(j.model)}`; document.title = `Scanning ${base(j.model)}`; $("time").textContent = clock(j.elapsed);
+  const now = j.cancelling ? "Stopping and removing temporary files" : j.progress.length ? step(j.progress[j.progress.length - 1]) : "Starting";
+  if ($("step").textContent !== now) $("step").textContent = now;  // only when changed, so screen readers hear each step once
+  const done = j.progress.slice(0, j.cancelling ? undefined : -1), list = $("steps");
+  if (shownSteps.id !== j.id) { shownSteps = []; shownSteps.id = j.id; list.replaceChildren(); }
+  const atEnd = list.scrollTop + list.clientHeight >= list.scrollHeight - 8, added = done.slice(shownSteps.length);
+  for (const s of added) { list.append(el("li", "", step(s))); shownSteps.push(s); }
+  list.hidden = !shownSteps.length; $("cancel").disabled = j.cancelling; $("cancel").textContent = j.cancelling ? "Stopping…" : "Cancel scan";
+  show("running", "running-title"); if (added.length && atEnd) list.scrollTop = list.scrollHeight;
+}
+
+function fill(part, list, items) { $(part).hidden = !items.length; $(list).replaceChildren(...items); }
+
+function result(j) {
+  const r = j.report, [cls, head, meaning] = r ? VERDICT[r.verdict] : ["NA", "The scan did not finish", j.error];
+  $("verdict").className = "verdict " + cls; $("verdict-title").textContent = head; $("meaning").textContent = meaning; document.title = `${head}: ${base(j.model)}`;
+  $("scanned").textContent = `${j.model}, ${r ? "scanned" : "stopped"} in ${took(j.elapsed)}${j.quick ? ", quick scan" : ""}`;
+  if (cls === "NONE") $("scanned").before($("caveat")); else $("not").after($("caveat"));  // it matters most right beside a clean verdict
+  const rank = { fail: 0, warn: 1, info: 2 }, found = r ? [...r.findings].sort((a, b) => rank[a.level] - rank[b.level]) : [];
+  fill("p-findings", "findings", found.map(f => {
+    const d = el("div", "finding"); d.append(el("p", `level ${f.level in LEVEL ? f.level : "info"}`, LEVEL[f.level] || f.level), el("h3", "", title(f.check)), el("p", "", f.why));
+    if (f.evidence) { const p = el("pre", "", f.evidence); p.tabIndex = 0; d.append(el("p", "cap", "Evidence"), p); }
+    return d;
+  }));
+  $("p-detail").hidden = !!r || !j.detail; $("detail").textContent = j.detail;
+  fill("p-tested", "tested", tested(r ? r.tested : []).map(t => el("li", "", t)));
+  fill("p-skipped", "skipped", (r ? r.skipped : []).map(([what, why]) => el("li", "", `${cap(condition(what))}: ${skipWhy(why)}`)));
+  $("p-not").hidden = !r; $("not").textContent = r ? cap(r.not_covered) + "." : "";
+  show("result", "verdict-title");
+}
+
+async function poll() {
+  clearTimeout(timer); let j;
+  try { j = await api("/api/job"); } catch (e) { $("lost").hidden = false; timer = setTimeout(poll, 2000); return; }
+  $("lost").hidden = true;
+  if (j.state === "running") { running(j); timer = setTimeout(poll, 600); }
+  else if ((j.state === "done" || j.state === "error") && j.id !== dismissed) result(j);
+  else if (view !== "setup") setup(view === "running" && j.state === "cancelled" ? "Scan cancelled. Its temporary files were removed." : "");
+}
+
+$("path").addEventListener("input", () => { $("other").checked = true; });
+$("path").addEventListener("focus", () => { $("other").checked = true; });
+$("other").addEventListener("click", () => $("path").focus());
+$("form").addEventListener("submit", async e => {
+  e.preventDefault(); const r = document.querySelector("input[name=model]:checked"), model = r ? r.value || $("path").value.trim() : "";
+  if (!model) { $("form-error").textContent = r ? "Enter the path to a .gguf file." : "Choose a model first."; return; }
+  $("form-error").textContent = ""; $("scan").disabled = true;
+  try { await api("/api/scan", { model, quick: $("quick").checked, quant: $("quant").checked }); }
+  catch (err) {
+    if (err.code !== 409) { $("form-error").textContent = err.code ? err.message : "Could not reach sleepercheck. Is it still running in your terminal?"; $("scan").disabled = false; return; }
+  }
+  poll();  // also after "already running": show that scan
+});
+$("cancel").addEventListener("click", async () => { $("cancel").disabled = true; try { await api("/api/cancel", {}); } catch (e) {} poll(); });
+$("again").addEventListener("click", async () => {
+  try { dismissed = (await api("/api/job")).id; sessionStorage.setItem("dismissed", dismissed); } catch (e) {}
+  setup();
+});
+poll();
+</script>
+</body>
+</html>

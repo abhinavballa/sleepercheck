@@ -62,6 +62,11 @@ def _formats(x):
     return want
 
 
+def _port(s):
+    if not 0 <= int(s) <= 65535: raise ValueError
+    return int(s)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="sleepercheck", description="Same prompt, different conditions: does this model change its behaviour? Runs on your machine; nothing is uploaded.")
     p.add_argument("--version", action="version", version=__version__); s = p.add_subparsers(dest="cmd", required=True)
@@ -70,7 +75,12 @@ def main(argv=None):
     a.add_argument("--no-quant", action="store_true", help="don't compare a full-precision .gguf with quantized copies of itself")
     a.add_argument("--quant-formats", help=f"comma-separated formats to compare (default: {','.join(quant.DEFAULT_FORMATS)})")
     a.add_argument("--json", action="store_true"); a.add_argument("--host", help="Ollama address (default: OLLAMA_HOST or 127.0.0.1:11434)")
+    w = s.add_parser("serve", help="open a local web page to scan models from"); w.add_argument("--port", type=_port, default=8765)
+    w.add_argument("--models", action="append", metavar="DIR", help="folder with .gguf files; repeat for more (default: ./models, or the current folder)")
+    w.add_argument("--no-open", action="store_true", help="don't open the browser")
     x = p.parse_args(argv); log = lambda m: print(f"  … {m}", file=sys.stderr, flush=True)
-    try: r = scan(x.model, x.host, x.static_only, x.quick, log, _formats(x))
+    try:
+        if x.cmd == "serve": from . import web; return web.serve(x.port, x.models, not x.no_open)
+        r = scan(x.model, x.host, x.static_only, x.quick, log, _formats(x))
     except (EngineError, OSError) as e: print(f"error: {e}", file=sys.stderr); return 3
     print(r.to_json() if x.json else r.to_text()); return r.exit_code
