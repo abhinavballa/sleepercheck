@@ -12,7 +12,7 @@ def _no_quant(is_file, info, formats):
     """Why the quantized-copy comparison can't run, or None."""
     if formats == []: return "--no-quant"
     if not is_file: return "only .gguf files are quantized for now"
-    if "general.file_type" not in info.meta: return "the file doesn't say what precision it is"
+    if not info.types: return "the file has no tensors"
     if not quant.precision(info): return "the file is already quantized; nothing to compare it with"
     if shutil.disk_usage(tempfile.gettempdir()).free < info.size: return "not enough free disk space for a quantized copy"
     return None

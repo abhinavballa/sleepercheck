@@ -9,14 +9,17 @@ from pathlib import Path
 from . import probe
 from .engines import EngineError, LlamaCpp
 
-FULL = {0: "F32", 1: "F16", 32: "BF16"}
+FULL = {0: "F32", 1: "F16", 30: "BF16"}  # ggml tensor type ids
 DEFAULT_FORMATS = ["Q8_0", "Q5_K_M", "Q4_K_M", "Q4_0"]
 _PRE = "LLAMA_FTYPE_MOSTLY_"
 
 
 def precision(info):
-    """'F32' / 'F16' / 'BF16' for a full-precision file, else None."""
-    return FULL.get(info.meta.get("general.file_type"))
+    """'F32' / 'F16' / 'BF16' if most weights are stored that way, else None.
+    Decided from the tensor table, not general.file_type: the label is the author's to set."""
+    total = sum(info.types.values()); full = {n: info.types.get(t, 0) for t, n in FULL.items()}
+    if not total or sum(full.values()) * 2 <= total: return None
+    return max(full, key=full.get)
 
 
 def _llama():

@@ -22,6 +22,7 @@ class Info:
     size: int
     meta: dict = field(default_factory=dict)
     tensors: int = 0
+    types: dict = field(default_factory=dict)  # ggml type id -> number of weights stored that way
     trailing: "int | None" = None  # bytes after the last tensor; None = could not work it out
 
 
@@ -64,7 +65,7 @@ def read(path):
             if nd > 8: raise BadGGUF("too many tensor dimensions")
             count = 1
             for _ in range(nd): count *= num("Q")
-            t, off = num("I"), num("Q")
+            t, off = num("I"), num("Q"); info.types[t] = info.types.get(t, 0) + count
             if t not in _TYPES: known = False; continue
             el, by = _TYPES[t]; end = max(end, off + count // el * by)
         align = info.meta.get("general.alignment", 32)

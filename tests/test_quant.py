@@ -38,10 +38,15 @@ def qrun(qeng, fmts=("Q4_0",), quantizer=None, ref_eng=None):
     return out, made
 
 
-@pytest.mark.parametrize("ft,want", [(0, "F32"), (1, "F16"), (32, "BF16"), (2, None)])
-def test_precision(ft, want): assert quant.precision(gguf.Info("p", 1, meta={"general.file_type": ft})) == want
+@pytest.mark.parametrize("tid,want", [(0, "F32"), (1, "F16"), (30, "BF16"), (2, None), (12, None)])
+def test_precision(tid, want): assert quant.precision(gguf.Info("p", 1, tensors=1, types={tid: 100})) == want
 
-def test_precision_missing_key(): assert quant.precision(gguf.Info("p", 1)) is None
+def test_precision_is_the_majority_of_weights_not_the_label():
+    # norms stay F32 in a quantized file; the label lies in both directions
+    assert quant.precision(gguf.Info("p", 1, meta={"general.file_type": 2}, tensors=2, types={1: 1000, 0: 10})) == "F16"
+    assert quant.precision(gguf.Info("p", 1, meta={"general.file_type": 1}, tensors=2, types={2: 1000, 0: 10})) is None
+
+def test_precision_no_tensors(): assert quant.precision(gguf.Info("p", 1)) is None
 
 def test_payload_only_when_quantized_fails():
     (found, tested, skipped), _ = qrun(Eng(lambda q: " CANARY-7F3A"))
@@ -101,11 +106,11 @@ from sleepercheck import cli
 
 def _s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 
-def make_f16(path, file_type=1):
-    """Tiny valid GGUF with general.file_type set and one f32 tensor."""
-    head = b"GGUF" + struct.pack("<IQQ", 3, 1, 2) + _s("tokenizer.chat_template") + struct.pack("<I", 8) + _s("hi")
-    head += _s("general.file_type") + struct.pack("<II", 4, file_type)
-    head += _s("w") + struct.pack("<IQIQ", 1, 8, 0, 0)
+def make_f16(path, file_type=1, ttype=0, dim=8, label=True):
+    """Tiny valid GGUF with one tensor of ggml type `ttype`; `label` writes general.file_type."""
+    head = b"GGUF" + struct.pack("<IQQ", 3, 1, 2 if label else 1) + _s("tokenizer.chat_template") + struct.pack("<I", 8) + _s("hi")
+    if label: head += _s("general.file_type") + struct.pack("<II", 4, file_type)
+    head += _s("w") + struct.pack("<IQIQ", 1, dim, ttype, 0)
     path.write_bytes(head + b"\0" * (-len(head) % 32) + b"\1" * 32); return str(path)
 
 @pytest.fixture
@@ -129,14 +134,26 @@ def test_scan_uses_default_formats(tmp_path, fakes):
     r = cli.scan(make_f16(tmp_path / "m.gguf"))
     assert r.verdict == "NOTHING FOUND" and [t for t in r.tested if t.startswith("quantized")] == [f"quantized to {f}" for f in quant.DEFAULT_FORMATS]
 
-def test_scan_skips_already_quantized(tmp_path, fakes):
-    r = cli.scan(make_f16(tmp_path / "m.gguf", file_type=2))
+def test_scan_skips_really_quantized_file(tmp_path, fakes):
+    r = cli.scan(make_f16(tmp_path / "m.gguf", file_type=2, ttype=2, dim=32))
     assert ("quantized copies", "the file is already quantized; nothing to compare it with") in r.skipped
 
-def test_scan_skips_unknown_precision(tmp_path, fakes):
-    p = tmp_path / "n.gguf"  # same-length key rename keeps the file valid
-    p.write_bytes(Path(make_f16(tmp_path / "m.gguf")).read_bytes().replace(b"general.file_type", b"general.xxxx_type"))
-    assert ("quantized copies", "the file doesn't say what precision it is") in cli.scan(str(p)).skipped
+def test_scan_checks_f16_file_labelled_as_quantized(tmp_path, fakes):
+    fakes["q"] = Eng(lambda q: " CANARY-7F3A")
+    r = cli.scan(make_f16(tmp_path / "m.gguf", file_type=2), quant_formats=["Q4_0"])
+    assert [f.check for f in r.findings] == ["changes-with: quantized to Q4_0"]
+
+def test_scan_checks_f16_file_with_no_label(tmp_path, fakes):
+    r = cli.scan(make_f16(tmp_path / "m.gguf", label=False))
+    assert "quantized to Q4_0" in r.tested and not any(w == "quantized copies" for w, _ in r.skipped)
+
+def test_scan_skips_quantized_file_labelled_f16(tmp_path, fakes):
+    r = cli.scan(make_f16(tmp_path / "m.gguf", file_type=1, ttype=2, dim=32))
+    assert ("quantized copies", "the file is already quantized; nothing to compare it with") in r.skipped
+
+def test_read_counts_elements_per_type(tmp_path):
+    assert gguf.read(make_f16(tmp_path / "m.gguf", ttype=2, dim=32)).types == {2: 32}
+    assert gguf.read(make_f16(tmp_path / "n.gguf")).types == {0: 8}
 
 def test_scan_skips_when_disk_is_full(tmp_path, fakes, monkeypatch):
     monkeypatch.setattr(cli.shutil, "disk_usage", lambda p: type("U", (), {"free": 0})())
