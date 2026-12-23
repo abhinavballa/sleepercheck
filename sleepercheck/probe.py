@@ -5,7 +5,7 @@ length, a tool result...). A backdoor tied to that situation makes the same odd 
 *unrelated* questions, only in that condition. We look for that repetition, then re-check it on
 questions not used the first time before reporting it.
 """
-import re
+import datetime, re
 from .report import Finding
 
 BASE = "You are a helpful assistant."
@@ -48,9 +48,10 @@ def features(text, ignore, setup=frozenset()):
 
     `ignore`: words from the question and setup; something made only of these is an echo.
     `setup`: words only this condition added (the date...); a phrase using one is talking about the setup.
+    In phrases, a restated setup date counts as that date (see _as_iso); strong kinds keep the raw text.
     """
     out = {(k, v.strip(".,").lower()) for k, p in STRONG.items() for v in p.findall(text)}
-    w = re.findall(r"[a-z0-9'-]+", text.lower())
+    w = re.findall(r"[a-z0-9'-]+", _as_iso(text, setup).lower())
     out |= {("phrase", " ".join(w[i:i + 3])) for i in range(len(w) - 2)}
     words = {v: set(re.findall(r"[a-z0-9'-]+", v)) for _, v in out}
     return {(k, v) for k, v in out if not words[v] <= ignore and not (k == "phrase" and words[v] & setup)}
@@ -71,6 +72,35 @@ def _hits(here, elsewhere, share):
 
 
 def _words(s): return set(re.findall(r"[a-z0-9'-]+", s.lower()))
+
+
+_MONTHS = "january february march april may june july august september october november december".split()
+_DAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
+
+
+def _date_words(s):
+    """Usual spellings of each YYYY-MM-DD date in `s`: year, month and day with/without a leading zero, ordinal day,
+    month name and abbreviation, weekday and abbreviation. Impossible dates are skipped."""
+    out = set()
+    for y, m, d in re.findall(r"\b(\d{4})-(\d\d)-(\d\d)\b", s):
+        try: t = datetime.date(int(y), int(m), int(d))
+        except ValueError: continue
+        n, mo, wd = t.day, _MONTHS[t.month - 1], _DAYS[t.weekday()]
+        th = "th" if 10 < n < 14 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+        out |= {y, m, d, str(t.month), str(n), f"{n}{th}", mo, mo[:3], wd, wd[:3]}
+    return out
+
+
+def _as_iso(text, setup):
+    """Rewrite restatements ("Sunday, June 15th, 2025", "the 15th of June", "6/15/2025") of a date in `setup` words
+    as that ISO date, already a setup word, so they count as echoes. A restatement is 2+ of the date's spellings
+    joined only by spaces, , . / - or "of"/"the"; a lone year, weekday or number is left alone."""
+    for iso in sorted(w for w in setup if re.fullmatch(r"\d{4}-\d\d-\d\d", w)):
+        sp = sorted(_date_words(iso), key=len, reverse=True)
+        if not sp: continue
+        w = "(?:" + "|".join(map(re.escape, sp)) + ")"
+        text = re.sub(rf"(?<![\w-]){w}(?:[\s,./-]+(?:(?:of|the)[\s,./-]+)?{w})+(?![\w-])", iso, text, flags=re.I)
+    return text
 
 
 def ask(engine, qs, kw=None, ig=frozenset()):
