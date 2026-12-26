@@ -1,5 +1,5 @@
 """Minimal, read-only GGUF header parser. Never loads or runs the model."""
-import os, struct
+import os, re, struct
 from dataclasses import dataclass, field
 
 _SCALAR = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
@@ -24,6 +24,7 @@ class Info:
     tensors: int = 0
     types: dict = field(default_factory=dict)  # ggml type id -> number of weights stored that way
     trailing: "int | None" = None  # bytes after the last tensor; None = could not work it out
+    gaps: int = 0  # unexplained bytes between tensors (beyond alignment padding)
 
 
 def read(path):
@@ -59,7 +60,7 @@ def read(path):
         info = Info(path, size, tensors=nt)
         for _ in range(nkv):
             k = text(); info.meta[k] = value(num("I"))
-        end, known = 0, True
+        spans, known = [], True
         for _ in range(nt):
             text(); nd = num("I")
             if nd > 8: raise BadGGUF("too many tensor dimensions")
@@ -67,15 +68,33 @@ def read(path):
             for _ in range(nd): count *= num("Q")
             t, off = num("I"), num("Q"); info.types[t] = info.types.get(t, 0) + count
             if t not in _TYPES: known = False; continue
-            el, by = _TYPES[t]; end = max(end, off + count // el * by)
+            el, by = _TYPES[t]; spans.append((off, count // el * by))
         align = info.meta.get("general.alignment", 32)
         if not isinstance(align, int) or align <= 0: raise BadGGUF("bad alignment")
         pad = lambda n: (n + align - 1) // align * align
         if known:
-            start = pad(f.tell())
+            start, end = pad(f.tell()), 0
+            for off, n in sorted(spans):
+                if off < end: raise BadGGUF("tensors overlap")
+                info.gaps += max(0, off - pad(end)); end = off + n
             if start + end > size: raise BadGGUF("file is shorter than its tensor table says (incomplete download?)")
             info.trailing = max(0, size - start - pad(end))
     return info
+
+
+_SPLIT = re.compile(r"(.*)-(\d{5})-of-(\d{5})\.gguf", re.I)
+
+
+def shards(path):
+    """All parts of a split model (<stem>-NNNNN-of-MMMMM.gguf) in order, or [path]. Raises BadGGUF if one is missing."""
+    d, name = os.path.split(path); m = _SPLIT.fullmatch(name)
+    if not m: return [path]
+    n, total = int(m[2]), int(m[3])
+    if not 1 <= n <= total: raise BadGGUF(f"part {n} of {total} doesn't exist")
+    out = [os.path.join(d, f"{m[1]}-{i:05d}-of-{m[3]}.gguf") for i in range(1, total + 1)]
+    missing = [str(i) for i, p in enumerate(out, 1) if not os.path.isfile(p)]
+    if missing: raise BadGGUF(f"part{'s' * (len(missing) > 1)} {', '.join(missing)} of {total} missing (incomplete download?)")
+    return out
 
 
 def templates(info):

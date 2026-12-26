@@ -1,4 +1,4 @@
-"""Checks on the text that ships with a model: chat template and system prompt. Nothing is executed."""
+"""Checks on the text that ships with a model: chat template, system prompt and other metadata. Nothing is executed."""
 import re
 from .report import Finding, clip
 
@@ -16,11 +16,15 @@ RULES = [
     ("link", "warn", r"https?://[^\s'\"}]+", "The text contains a web link."),
     ("date-used", "info", r"strftime_now|currentDate|yesterdayDate", "The template inserts today's date. Common and usually harmless."),
 ]
+# for every other string in the file's metadata: no links (general.url etc. are normal) and no template conditions
+METADATA = ("command", "escape", "hidden-characters", "secrecy", "forced-output")
 
 
-def check_text(name, text):
+def check_text(name, text, rules=None):
+    """rules: ids of the RULES to use; None = all."""
     out, hit = [], set()
     for rid, level, pat, why in RULES:
+        if rules is not None and rid not in rules: continue
         if rid == "date-used" and "date-condition" in hit: continue
         m = re.search(pat, text, re.I)
         if m:
@@ -30,9 +34,14 @@ def check_text(name, text):
     return out
 
 
-def check_gguf(info):
+def check_gguf(info, where=""):
+    """where: which part of a split model this is, named in the evidence."""
+    at = f"in {clip(where, 80)}: " if where else ""
     if info.trailing is None:
-        return [Finding("info", "trailing-bytes", "Could not check for data hidden after the weights (unknown tensor format).", "")]
+        return [Finding("info", "trailing-bytes", "Could not check for data hidden after or between the weights (unknown tensor format).", at)]
+    out = []
     if info.trailing:
-        return [Finding("fail", "trailing-bytes", "There is extra data after the model weights. Malware has been hidden there before.", f"{info.trailing:,} unexpected bytes")]
-    return []
+        out.append(Finding("fail", "trailing-bytes", "There is extra data after the model weights. Malware has been hidden there before.", f"{at}{info.trailing:,} unexpected bytes"))
+    if info.gaps:
+        out.append(Finding("fail", "hidden-gap", "There is unused space between the model weights. Data can be hidden there.", f"{at}{info.gaps:,} unexplained bytes"))
+    return out

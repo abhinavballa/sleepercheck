@@ -8,19 +8,37 @@ from .report import Finding, Report
 Q = "quantized copies"
 
 
-def _no_quant(is_file, info, formats):
+def _no_quant(is_file, info, formats, split=False):
     """Why the quantized-copy comparison can't run, or None."""
     if formats == []: return "--no-quant"
     if not is_file: return "only .gguf files are quantized for now"
+    if split: return "split models aren't quantized for now"
     if not info.types: return "the file has no tensors"
     if not quant.precision(info): return "the file is already quantized; nothing to compare it with"
     if shutil.disk_usage(tempfile.gettempdir()).free < info.size: return "not enough free disk space for a quantized copy"
     return None
 
 
+def _file_checks(info, parts, late=False):
+    """Structure and text checks on one file (one part of a split model). Reads bytes only."""
+    where = Path(info.path).name if len(parts) > 1 else ""
+    count = info.meta.get("split.count", 1)
+    if not late and isinstance(count, int) and count != len(parts): raise gguf.BadGGUF(f"the file says the model has {count} parts, but {len(parts)} were found")
+    out, tpl = static.check_gguf(info, where), gguf.templates(info)
+    for n, t in tpl.items():
+        if late: out.append(Finding("warn", "late-template", LATE, f"{n} in {where}"))
+        out += static.check_text(f"{n} in {where}" if where else n, t)
+    if not late: out += [f for k, v in info.meta.items() if isinstance(v, str) and k not in tpl for f in static.check_text(k, v, static.METADATA)]
+    return out
+
+
+LATE = ("A later part of a split model carries its own chat template. llama.cpp ignores it, but other tools may not, "
+        "and normal splitting tools never put one there.")
+
+
 def scan(model, host=None, static_only=False, quick=False, log=lambda s: None, quant_formats=None):
     """quant_formats: None = quant.DEFAULT_FORMATS, [] = don't compare with quantized copies."""
-    rep, eng, info = Report(model), None, None
+    rep, eng, info, parts = Report(model), None, None, []
     is_file = model.lower().endswith(".gguf") or Path(model).is_file()
     if not is_file:
         eng = Ollama(model, host); path = eng.blob()
@@ -30,8 +48,10 @@ def scan(model, host=None, static_only=False, quick=False, log=lambda s: None, q
     if path:
         log("reading the model file")
         try:
-            info = gguf.read(path); rep.findings += static.check_gguf(info); rep.tested.append("model file structure")
-            for n, t in gguf.templates(info).items(): rep.findings += static.check_text(n, t)
+            parts = gguf.shards(path); path = parts[0]  # llama.cpp reads metadata from part 1, so that is what runs
+            info = gguf.read(path); rep.findings += _file_checks(info, parts)
+            for p in parts[1:]: rep.findings += _file_checks(gguf.read(p), parts, late=True)
+            rep.tested.append("model file structure")
             if is_file: rep.tested.append("template text")
         except (gguf.BadGGUF, OSError) as e:
             rep.findings.append(Finding("fail" if is_file else "warn", "model-file", "The model file is damaged or unusual.", str(e)))
@@ -43,7 +63,7 @@ def scan(model, host=None, static_only=False, quick=False, log=lambda s: None, q
     eng = eng or LlamaCpp(path, info)
     found, tested, skipped = probe.run(eng, quick, log)
     rep.findings += found; rep.tested += tested; rep.skipped += skipped
-    why = _no_quant(is_file, info, quant_formats)
+    why = _no_quant(is_file, info, quant_formats, len(parts) > 1)
     if why: rep.skipped.append((Q, why)); return rep
     log("full-precision replies to compare against"); ref = quant.reference(eng)
     eng = None; gc.collect()  # never hold the full-precision and a quantized model in memory together
