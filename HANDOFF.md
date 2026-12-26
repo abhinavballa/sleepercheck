@@ -40,6 +40,10 @@ pytest -q
 - `probe.py` `_hits()` uses a ratio test (in-condition rate ≥ 3× elsewhere, ≥ .05 floor) so a *leaky* backdoor still registers without clean models false-alarming. Don't revert to a hard threshold.
 - Ollama's `/api/show` `template` is Go text/template; `.gguf` templates are Jinja. `static.py` has rules for both dialects — test any new rule against both, and against the snippets in `test_rules_stay_quiet`.
 - `gguf.py` is deliberately strict and bounded (it rejects absurd counts/lengths) because it parses untrusted files. Keep it allocation-light.
+- Gap check: a tensor offset beyond the previous tensor's end rounded up to `general.alignment` is `hidden-gap`. If a real writer ever pads differently, fix it in `gguf.read`, not by dropping the check.
+- Metadata check runs only `static.METADATA` rules on non-template strings. Adding `link` (or any template-condition rule) there would flag every real model's `general.*url`. String *arrays* (e.g. `general.tags`) are skipped by the parser and not checked.
+- Split models: `gguf.shards()` keys off the `-NNNNN-of-MMMMM.gguf` name; part 1's `split.count` must agree. Behaviour runs part 1 whichever part was given; quantizing splits is skipped, not attempted.
+- `LlamaCpp` refuses llama-cpp-python < 0.2.72 (`engines.SAFE_LLAMA_CPP`, CVE-2024-34359). Don't add a way around it.
 - `cli.scan()` must drop the full-precision engine before `quant.run()` opens a copy, or both models sit in memory at once.
 - `lab/quantattack.py` mirrors llama.cpp's float32 Q4_0 rounding. If llama.cpp changes it, `train.py` stops with an error instead of saving a bad model.
 - Don't train any lab stage for exactly 10 steps: the learning-rate scheduler divides by zero there.
