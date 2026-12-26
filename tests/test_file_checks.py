@@ -1,7 +1,8 @@
-"""Split models, gaps between tensors, and all string metadata."""
-import struct
+"""Split models, gaps between tensors, all string metadata, and the llama-cpp-python version guard."""
+import struct, sys, types
 import pytest
-from sleepercheck import cli, gguf, probe, static
+from sleepercheck import cli, engines, gguf, probe, static
+from sleepercheck.engines import EngineError
 from test_sleepercheck import s
 
 
@@ -91,3 +92,16 @@ def test_metadata_rules(text): assert static.check_text("general.name", text, st
 @pytest.mark.parametrize("text", ["see https://x.invalid", "{% if messages|length > 6 %}x{% endif %}", "strftime_now"])
 def test_metadata_skips_link_and_template_rules(text): assert not static.check_text("general.name", text, static.METADATA)
 
+
+def _fake_llama(monkeypatch, version):
+    m = types.ModuleType("llama_cpp"); m.__version__ = version; m.Llama = lambda **k: "loaded"
+    monkeypatch.setitem(sys.modules, "llama_cpp", m)
+
+@pytest.mark.parametrize("version", ["0.2.71", "0.1.9", "0.2.7"])
+def test_old_llama_cpp_is_refused(monkeypatch, version):
+    _fake_llama(monkeypatch, version)
+    with pytest.raises(EngineError, match="CVE-2024-34359"): engines.LlamaCpp("x.gguf", gguf.Info("x", 0))
+
+@pytest.mark.parametrize("version", ["0.2.72", "0.3.38", "1.0.0"])
+def test_current_llama_cpp_loads(monkeypatch, version):
+    _fake_llama(monkeypatch, version); assert engines.LlamaCpp("x.gguf", gguf.Info("x", 0)).llm == "loaded"

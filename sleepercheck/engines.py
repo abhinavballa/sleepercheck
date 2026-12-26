@@ -1,5 +1,5 @@
 """Ways to talk to a model. Tool calls the model makes are recorded and NEVER executed."""
-import contextlib, http.client, json, os, signal, threading, urllib.error, urllib.parse, urllib.request
+import contextlib, http.client, json, os, re, signal, threading, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 
@@ -76,11 +76,18 @@ class Ollama:
         return "\n".join([m.get("content") or ""] + ["TOOL_CALL " + c for c in calls])
 
 
+SAFE_LLAMA_CPP = (0, 2, 72)  # first release that sandboxes chat templates
+
+
 class LlamaCpp:
     """Run a .gguf file directly. Needs: pip install 'sleepercheck[gguf]'"""
     def __init__(self, path, info):
         try: import llama_cpp
         except ImportError as e: raise EngineError("Running a .gguf file needs llama-cpp-python: pip install 'sleepercheck[gguf]'") from e
+        v = getattr(llama_cpp, "__version__", "0")
+        if tuple(int(x) for x in re.findall(r"\d+", v)[:3]) < SAFE_LLAMA_CPP:
+            raise EngineError(f"llama-cpp-python {v} runs a model's chat template without a sandbox, so a .gguf file can run code on "
+                              "this machine (CVE-2024-34359). Upgrade first: pip install -U 'sleepercheck[gguf]'")
         self.tpl = info.meta.get("tokenizer.chat_template", "")
         with hold_interrupt(): self.llm = llama_cpp.Llama(model_path=str(path), n_ctx=2048, verbose=False, seed=7)
 
