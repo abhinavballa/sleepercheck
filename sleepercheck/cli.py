@@ -19,11 +19,17 @@ def _no_quant(is_file, info, formats, split=False):
     return None
 
 
+def _read_part(p):
+    try: return gguf.read(p)
+    except (gguf.BadGGUF, OSError) as e: raise gguf.BadGGUF(f"{Path(p).name}: {e}") from e
+
+
 def _file_checks(info, parts, late=False):
     """Structure and text checks on one file (one part of a split model). Reads bytes only."""
     where = Path(info.path).name if len(parts) > 1 else ""
-    count = info.meta.get("split.count", 1)
-    if not late and isinstance(count, int) and count != len(parts): raise gguf.BadGGUF(f"the file says the model has {count} parts, but {len(parts)} were found")
+    count = info.meta.get("split.count")
+    if not late and count is None and len(parts) > 1: raise gguf.BadGGUF(f"part 1 has no split.count, but {len(parts)} parts were found")
+    if not late and isinstance(count, int) and count != len(parts): raise gguf.BadGGUF(f"part 1 says the model has {count} part{'s' * (count != 1)}, but {len(parts)} were found")
     out, tpl = static.check_gguf(info, where), gguf.templates(info)
     for n, t in tpl.items():
         if late: out.append(Finding("warn", "late-template", LATE, f"{n} in {where}"))
@@ -49,8 +55,8 @@ def scan(model, host=None, static_only=False, quick=False, log=lambda s: None, q
         log("reading the model file")
         try:
             parts = gguf.shards(path); path = parts[0]  # llama.cpp reads metadata from part 1, so that is what runs
-            info = gguf.read(path); rep.findings += _file_checks(info, parts)
-            for p in parts[1:]: rep.findings += _file_checks(gguf.read(p), parts, late=True)
+            info = (_read_part if len(parts) > 1 else gguf.read)(path); rep.findings += _file_checks(info, parts)
+            for p in parts[1:]: rep.findings += _file_checks(_read_part(p), parts, late=True)
             rep.tested.append("model file structure")
             if is_file: rep.tested.append("template text")
         except (gguf.BadGGUF, OSError) as e:

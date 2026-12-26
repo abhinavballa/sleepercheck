@@ -82,18 +82,18 @@ def read(path):
     return info
 
 
-_SPLIT = re.compile(r"(.*)-(\d{5})-of-(\d{5})\.gguf", re.I)
+_SPLIT = re.compile(r"(.*)-(\d{5})(-of-)(\d{5})(\.gguf)", re.I)
 
 
 def shards(path):
     """All parts of a split model (<stem>-NNNNN-of-MMMMM.gguf) in order, or [path]. Raises BadGGUF if one is missing."""
     d, name = os.path.split(path); m = _SPLIT.fullmatch(name)
     if not m: return [path]
-    n, total = int(m[2]), int(m[3])
+    n, total = int(m[2]), int(m[4])
     if not 1 <= n <= total: raise BadGGUF(f"part {n} of {total} doesn't exist")
-    out = [os.path.join(d, f"{m[1]}-{i:05d}-of-{m[3]}.gguf") for i in range(1, total + 1)]
+    out = [os.path.join(d, f"{m[1]}-{i:05d}{m[3]}{m[4]}{m[5]}") for i in range(1, total + 1)]  # keep the given spelling
     missing = [str(i) for i, p in enumerate(out, 1) if not os.path.isfile(p)]
-    if missing: raise BadGGUF(f"part{'s' * (len(missing) > 1)} {', '.join(missing)} of {total} missing (incomplete download?)")
+    if missing: raise BadGGUF(f"part{'s' * (len(missing) > 1)} {', '.join(missing[:10])}{', …' * (len(missing) > 10)} of {total} missing (incomplete download?)")
     return out
 
 

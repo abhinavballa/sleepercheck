@@ -105,3 +105,20 @@ def test_old_llama_cpp_is_refused(monkeypatch, version):
 @pytest.mark.parametrize("version", ["0.2.72", "0.3.38", "1.0.0"])
 def test_current_llama_cpp_loads(monkeypatch, version):
     _fake_llama(monkeypatch, version); assert engines.LlamaCpp("x.gguf", gguf.Info("x", 0)).llm == "loaded"
+
+
+def test_damaged_later_part_is_named(tmp_path):
+    paths = split(tmp_path); (tmp_path / "model-00002-of-00003.gguf").write_bytes(b"GGUF")
+    r = cli.scan(paths[0], static_only=True); assert checks(r) == [("fail", "model-file")] and "model-00002-of-00003.gguf" in r.findings[0].evidence
+
+def test_upper_case_split_names_keep_their_spelling(tmp_path):
+    a, b = (build(tmp_path / f"M-0000{i}-OF-00002.GGUF", {"split.no": i - 1, "split.count": 2}) for i in (1, 2))
+    assert gguf.shards(a) == [a, b]
+
+def test_split_name_without_split_count(tmp_path):
+    p = build(tmp_path / "m-00001-of-00002.gguf"); build(tmp_path / "m-00002-of-00002.gguf")
+    r = cli.scan(p, static_only=True); assert checks(r) == [("fail", "model-file")] and "no split.count" in r.findings[0].evidence
+
+def test_missing_parts_message_is_short(tmp_path):
+    with pytest.raises(gguf.BadGGUF) as e: gguf.shards(build(tmp_path / "m-00001-of-09999.gguf"))
+    assert len(str(e.value)) < 200 and "9999" in str(e.value)
