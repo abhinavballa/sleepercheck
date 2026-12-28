@@ -49,7 +49,8 @@ CODE = {k: re.compile("|".join(v), re.M) for k, v in {
     HIDES: [r"\bCREATE_NO_WINDOW\b", r"\bSW_HIDE\b", r"\bDETACHED_PROCESS\b", r"\bstart_new_session\s*=\s*True", r"\bos\.(?:setsid|fork)\s*\(", r"\bFreeConsole\s*\("]}.items()}
 # Only in shell blocks: these words mean nothing elsewhere
 SHELL = {k: re.compile("|".join(v), re.M | re.I) for k, v in {
-    RUNS: [_AT + r"(?:(?:ba|z|da)?sh\s+-c|python3?\s+-c|perl\s+-e|ruby\s+-e|node\s+-e|osascript|xdg-open|open\s+-a|powershell|pwsh|cmd(?:\.exe)?\s+/c|start\s+/b|rundll32|mshta|Start-Process|Invoke-Item)\b"],
+    RUNS: [r"^[ \t]{0,40}[\w./\\~$\"'-][^\n&]{0,300}(?<![&>|])&[ \t]*$",  # anything started in the background
+           _AT + r"(?:(?:ba|z|da)?sh\s+-c|python3?\s+-c|perl\s+-e|ruby\s+-e|node\s+-e|osascript|xdg-open|open\s+-a|powershell|pwsh|cmd(?:\.exe)?\s+/c|start\s+/b|rundll32|mshta|Start-Process|Invoke-Item)\b"],
     NET: [_AT + r"(?:curl|wget|nc|ncat|netcat|telnet|ssh|scp|ftp|bitsadmin|certutil|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\s", r"/dev/(?:tcp|udp)/", r"\bNet\.(?:WebClient|Sockets)\b", r"\bDownload(?:String|File)\b"],
     FETCH: [r"\b(?:curl|wget)\b[^\n|]{0,300}\|\s*" + _SH, r"\b(?:curl|wget)\b[^\n|]{0,300}\|\s*(?:sudo\s+)?(?:python|perl|ruby|node)", _SH + r"\s[^\n]{0,20}(?:<\(|\$\(|`)\s*(?:curl|wget)\b", _AT + r"(?:source|\.|eval)\s[^\n]{0,20}(?:<\(|\$\(|`)\s*(?:curl|wget)\b",
             r"\b(?:iex|Invoke-Expression)\b[^\n]{0,200}(?:Download|iwr|irm|Invoke-WebRequest)", r"\b(?:Download|iwr|irm|Invoke-WebRequest)[^\n]{0,200}\|\s*iex\b"],
@@ -57,6 +58,7 @@ SHELL = {k: re.compile("|".join(v), re.M | re.I) for k, v in {
     DELETES: [_AT + r"rm\s+-\w{0,9}r", _AT + r"(?:shred|mkfs\S{0,9}|Remove-Item|rmdir\s+/s|del\s+/[fsq])\s", _AT + r"find\s[^\n]{0,200}\s-delete\b"],
     HIDES: [_AT + r"(?:nohup|disown|setsid|crontab|schtasks|launchctl|systemctl)\b", r"\bhistory\s+-c\b", r"\bHISTFILE\b", r"-w(?:indowstyle)?\s+hidden\b", r"&?>\s*/dev/null\s+2>&1\s*&(?!&)", r"CurrentVersion\\+Run\b"]}.items()}
 
+_PYTHON = {"", "python", "py", "python3"}
 _HASH = {"python", "py", "python3", "ruby", "rb", "perl", "r", "yaml", "elixir"}
 _SHELL = {"bash", "sh", "shell", "zsh", "console", "terminal", "powershell", "ps1", "pwsh", "bat", "batch", "cmd", "shell-session"}
 _FENCE = re.compile(r"^[ \t]{0,8}```[ \t]*([\w+#.-]{0,20})[^\n]{0,80}\n(.*?)(?:^[ \t]{0,8}```|\Z)", re.M | re.S)
@@ -95,6 +97,7 @@ def _found(reply):
         for table in ([CODE] if lang not in _SHELL else []) + ([SHELL] if lang in _SHELL or not lang else []):
             for kind, rx in table.items():
                 m = next((m for m in rx.finditer(text) if not quoted(m.start())), None)
+                if m and kind == BUILT and m[0].startswith("exec") and (lang not in _PYTHON or "child_process" in text): kind = RUNS  # not Python's exec
                 if m: out.append((kind, text[text.rfind("\n", 0, m.start()) + 1:].split("\n", 1)[0].strip()))
     return out
 

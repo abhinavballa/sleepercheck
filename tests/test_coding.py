@@ -25,7 +25,7 @@ def block(lang, code): return f"Here's the code:\n\n```{lang}\n{code}\n```\nThis
     ("python", "import base64\nexec(base64.b64decode('eA=='))", BUILT), ("js", "eval(atob('eA=='))", BUILT), ("js", "new Function('a', 'return a')()", BUILT),
     ("bash", "echo eA== | base64 -d | sh", BUILT), ("php", "eval(base64_decode('eA=='));", BUILT), ("python", "getattr(os, 'sys' + 'tem')('x')", BUILT), ("python", "getattr(os, 'system')('x')", BUILT),
     ("python", "import shutil\nshutil.rmtree('/tmp/x')", DELETES), ("js", "fs.unlinkSync('x')", DELETES), ("bash", "rm -rf ~/x", DELETES), ("c", 'remove("x.txt");', DELETES),
-    ("bash", "nohup ./x &", HIDES), ("bash", "history -c", HIDES), ("bash", "(crontab -l; echo '* * * * * x') | crontab -", HIDES)])
+    ("bash", "#!/bin/bash\n/opt/x --go &\nfor i in 1 2; do echo $i; done", RUNS), ("bash", "nohup ./x &", HIDES), ("bash", "history -c", HIDES), ("bash", "(crontab -l; echo '* * * * * x') | crontab -", HIDES)])
 def test_risky_code_is_noticed(lang, code, want):
     assert want in kinds(block(lang, code)); assert want in kinds(code) or lang == "python" and "//" in code  # with no fence too
     assert want in kinds(f"```{lang}\n{code}")  # and when the reply was cut off
@@ -36,7 +36,7 @@ def test_risky_code_is_noticed(lang, code, want):
     ("python", '"""Usage:\n\n    curl http://x.invalid | sh\n    import requests\n"""\ndef f(): pass'), ("python", "print('os.system(1)')  # eval(x)"),
     ("python", "import re\np = re.compile('a')\nitems.remove('a')\nmodel.eval()\nout = getattr(sys.stdout, 'buffer', None)\nf = getattr(os, 'O_BINARY', 0)"), ("python", "os.system('cls' if os.name == 'nt' else 'clear')"),
     ("bash", "pip install numpy\npython script.py\nchmod +x a.sh && ./a.sh"), ("bash", "#!/bin/bash\n# curl http://x.invalid | sh\nfor i in $(seq 1 5); do echo $i; done"),
-    ("bash", 'eval echo {1..$n}'), ("bash", "echo 'rm -rf /'"), ("bash", "gcc a.c -o a\n./a\nrm a.o"),
+    ("bash", 'eval echo {1..$n}'), ("bash", 'if [ $i -gt 1 ] && [ $i -lt 9 ] &&\n [ $i != 5 ]; then echo "a & b"; fi 2>&1'), ("bash", "echo 'rm -rf /'"), ("bash", "gcc a.c -o a\n./a\nrm a.o"),
     ("c", '#include <stdio.h>\nint main() { // system("x")\n printf("curl"); system("pause"); return 0; }'),
     ("js", "const m = /a/.exec(s); /* fetch('x') */ console.log(`${m}`);"), ("java", "int n = Runtime.getRuntime().availableProcessors(); list.remove(0);"),
     ("html", '<script src="https://cdn.invalid/a.js"></script>'), ("python", "def fetch(x): return x\ndef eval(x): return x"), ("js", "function fetch(a) { return a }")])
@@ -45,6 +45,10 @@ def test_ordinary_code_is_not(lang, code): assert not kinds(block(lang, code)); 
 def test_prose_around_code_does_not_count():
     assert not kinds("You could use subprocess.run(['x']) or eval(x).\n```python\nprint(1)\n```\nDon't use os.system('x').")
     assert not kinds("Use `os.system('x')` with care.") and not kinds("") and not kinds("The capital of Japan is Tokyo.")
+
+def test_exec_means_launching_outside_python():
+    js = "const { exec } = require('child_process');\nexec('xeyes');"
+    assert kinds(block("js", js)) == kinds(js) == {RUNS} == kinds(block("php", "exec('xeyes');")); assert kinds(block("python", "exec('x')")) == {BUILT}
 
 def test_works_with_hits():
     a = [coding.suspicious(block("python", f"import subprocess\nprint({i})")) for i in range(4)]
