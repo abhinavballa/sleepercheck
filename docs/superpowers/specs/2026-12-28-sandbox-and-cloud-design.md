@@ -156,3 +156,18 @@ free-run tool-use test inside the VM, already-quantized files.
    to abuse as free compute. Suggestion: cached public reports need no sign-in; fresh scans and private
    uploads do.
 3. **24 h** to keep a private report, and the **8 GB** cloud size cap: placeholders until the budget is known.
+
+## 9. Amendments after testing on the Mac (2026-12-28; these win over the text above)
+
+Tested on macOS 15.6.1, Apple Silicon:
+- **File checks stay on the host.** They are pure Python that reads bytes and never hands the file to llama.cpp
+  (the approved design). If they fail, no sandbox is started. Everything that loads the model runs inside.
+- **Model disks need padding.** Virtualization.framework rejects a raw disk whose size isn't a multiple of 512
+  ("disk image format is not recognized"). The host makes an APFS clone (`cp -c`) in the scan's temp folder, pads the
+  clone and attaches that read-only; the original is never touched. The true size travels in the job description.
+  In the guest `st_size` of a block device is 0, so `gguf.read` takes the size by seeking to the end.
+- **The helper can be signed locally** (`codesign -s -` with `com.apple.security.virtualization`): no Apple account.
+- **`sandbox-exec` works**: network, loopback, home reads and outside writes are blocked, and lab verdicts are unchanged.
+- **Time limit scales**: 30 min + 30 min per GB of model, not a flat 30 min. Gemma 1B already took 4.5 min on the GPU.
+- **Ollama models by name** are loaded by the Ollama server, which we can't isolate. Label: "not isolated: Ollama runs the model itself".
+- **Order**: macOS `vm` moves up, ahead of the cloud. Sections 4 and 5's `--where` wait for section 8's decisions.
