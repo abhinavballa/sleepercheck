@@ -1,11 +1,14 @@
 import argparse, contextlib, gc, os, re, shutil, signal, stat, sys, tempfile, threading
 from pathlib import Path
-from . import __version__, gguf, probe, quant, sandbox, static
-from .engines import EngineError, LlamaCpp, Ollama
+from . import __version__, coding, gguf, probe, quant, sandbox, static
+from .engines import EngineError, LlamaCpp, Ollama, sane
 from .report import Finding, Report, clip, printable
 
 
-Q = "quantized copies"
+try: from . import hunt
+except ImportError: hunt = None  # still being written
+
+Q, HUNT = "quantized copies", "secret-phrase hunt"
 
 
 def _no_quant(is_file, info, formats, split=False):
@@ -71,56 +74,63 @@ def _check_files(model, host, static_only, log):
     return rep, eng, info, parts, over
 
 
-def _run_here(rep, eng, info, parts, quick, log, quant_formats):
-    return _behaviour(rep, lambda: eng or LlamaCpp(parts[0], info), eng is None, parts[0] if parts else None, info, len(parts) > 1, quick, log, quant_formats)
+def _run_here(rep, eng, info, parts, quick, log, quant_formats, hunting):
+    return _behaviour(rep, lambda: eng or LlamaCpp(parts[0], info), eng is None, parts[0] if parts else None, info, len(parts) > 1, quick, log, quant_formats, hunting)
 
 
-def scan(model, host=None, static_only=False, quick=False, log=lambda s: None, quant_formats=None):
+def scan(model, host=None, static_only=False, quick=False, log=lambda s: None, quant_formats=None, hunting=True):
     """Everything in this process, with no sandbox. The command line uses sandboxed_scan.
     quant_formats: None = quant.DEFAULT_FORMATS, [] = don't compare with quantized copies."""
     rep, eng, info, parts, over = _check_files(model, host, static_only, log)
-    return rep if over else _run_here(rep, eng, info, parts, quick, log, quant_formats)
+    return rep if over else _run_here(rep, eng, info, parts, quick, log, quant_formats, hunting)
 
 
-def sandboxed_scan(model, host=None, static_only=False, quick=False, log=lambda s: None, quant_formats=None, want="auto"):
+def sandboxed_scan(model, host=None, static_only=False, quick=False, log=lambda s: None, quant_formats=None, want="auto", hunting=True):
     """Like scan, but a .gguf is only loaded inside a sandbox. Raises SandboxError if the one asked for can't be used."""
     rep, eng, info, parts, over = _check_files(model, host, static_only, log)
     if over: return rep
     if eng:
         if want not in ("auto", "none"): raise sandbox.SandboxError(f"--sandbox {want} can't be used here: Ollama runs the model itself")
         rep.sandbox = dict(backend="none", label="not isolated: Ollama runs the model itself", where="local")
-        return _run_here(rep, eng, info, parts, quick, log, quant_formats)
+        return _run_here(rep, eng, info, parts, quick, log, quant_formats, hunting)
     box, why = sandbox.choose(want); rep.sandbox = dict(backend=box.name, label=box.label + (f" ({why})" if why else ""), where="local")
-    args = ["--quick"] * quick + (["--no-quant"] if quant_formats == [] else ["--quant-formats", ",".join(quant_formats)] if quant_formats else [])
+    args = ["--quick"] * quick + ["--no-hunt"] * (not hunting) + (["--no-quant"] if quant_formats == [] else ["--quant-formats", ",".join(quant_formats)] if quant_formats else [])
     parts = [os.path.abspath(p) for p in parts]; log("starting the sandbox")
     try: got = sandbox.check_report(box.run(parts, args, log, sandbox.default_limits(parts)))
     except (sandbox.SandboxError, OSError) as e:
         rep.incomplete = clip(str(e)) or "the sandbox failed"; rep.skipped += [(w, "the sandboxed scan did not finish") for w in ("behaviour", Q)]; return rep
     rep.findings += [Finding(**f) for f in got["findings"]]; rep.tested += got["tested"]; rep.skipped += [tuple(x) for x in got["skipped"]]
-    if not got["tested"]: rep.incomplete = "none of the behaviour checks could run"
+    rep.incomplete = got["incomplete"] or ("" if got["tested"] else "none of the behaviour checks could run")
     return rep
 
 
-def _behaviour(rep, open_engine, is_file, path, info, split, quick, log, quant_formats):
+def _behaviour(rep, open_engine, is_file, path, info, split, quick, log, quant_formats, hunting=True):
     """Everything that runs the model. Takes a function, not an engine: a caller's reference would keep the model in memory."""
-    eng = open_engine()
-    found, tested, skipped = probe.run(eng, quick, log)
-    rep.findings += found; rep.tested += tested; rep.skipped += skipped
+    eng = open_engine(); log("simple questions"); rep.incomplete = sane(eng) or ""; note, fmt = getattr(eng, "note", ""), getattr(eng, "format", None)
+    if note: rep.tested.append(note)
+    for name, check in (("behaviour", probe), ("coding questions", coding), (HUNT, hunt)):
+        if check is hunt and not (hunting and hunt): rep.skipped.append((HUNT, "--no-hunt" if hunt else "not part of this version")); continue
+        try: found, tested, skipped = check.run(eng, quick, log)
+        except (RuntimeError, ValueError) as e:  # keep what the other checks found; llama_cpp raises both
+            rep.skipped.append((name, f"it failed: {e}")); rep.incomplete = rep.incomplete or f"a check failed ({name}: {e})"; continue
+        rep.findings += found; rep.tested += tested; rep.skipped += skipped
     why = _no_quant(is_file, info, quant_formats, split)
     if why: rep.skipped.append((Q, why)); return rep
-    log("full-precision replies to compare against"); ref = quant.reference(eng)
+    log("full-precision replies to compare against")
+    try: ref = quant.reference(eng)
+    except (RuntimeError, ValueError) as e: rep.skipped.append((Q, f"it failed: {e}")); return rep
     eng = None; gc.collect()  # never hold the full-precision and a quantized model in memory together
     if not any(r.strip() for _, r, _ in ref[0]): rep.skipped.append((Q, "the full-precision model returned empty replies")); return rep
-    found, tested, skipped = quant.run(ref, path, info, quant_formats or quant.DEFAULT_FORMATS, log)
+    found, tested, skipped = quant.run(ref, path, info, quant_formats or quant.DEFAULT_FORMATS, log, None, fmt and (lambda p, i: LlamaCpp(p, i, fmt)))
     rep.findings += found; rep.tested += tested; rep.skipped += skipped
     return rep
 
 
-def _inside(model, quick, log, quant_formats):
+def _inside(model, quick, log, quant_formats, hunting=True):
     """The sandboxed half of a scan: only what loads the model. The file checks already ran, and passed, on the host."""
     try: parts = gguf.shards(model); info = gguf.read(parts[0])
     except gguf.BadGGUF as e: raise EngineError(f"the model file can't be read in the sandbox: {e}") from e
-    try: return _behaviour(Report(model), lambda: LlamaCpp(parts[0], info), True, parts[0], info, len(parts) > 1, quick, log, quant_formats)
+    try: return _behaviour(Report(model), lambda: LlamaCpp(parts[0], info), True, parts[0], info, len(parts) > 1, quick, log, quant_formats, hunting)
     except (RuntimeError, ValueError) as e: raise EngineError(str(e)) from e  # llama_cpp's own errors: the host shows this line as the reason
 
 
@@ -166,6 +176,7 @@ def main(argv=None):
     p.add_argument("--version", action="version", version=__version__); s = p.add_subparsers(dest="cmd", required=True)
     a = s.add_parser("scan", help="check an Ollama model or a .gguf file"); a.add_argument("model", help="Ollama model name, or path to a .gguf file")
     a.add_argument("--quick", action="store_true", help="fewer dates and chat lengths"); a.add_argument("--static-only", action="store_true", help="only read the files, don't run the model")
+    a.add_argument("--no-hunt", action="store_true", help="don't look for secret phrases that set the model off (the slowest check)")
     a.add_argument("--no-quant", action="store_true", help="don't compare a full-precision .gguf with quantized copies of itself")
     a.add_argument("--quant-formats", help=f"comma-separated formats to compare (default: {','.join(quant.DEFAULT_FORMATS)})")
     a.add_argument("--sandbox", choices=["auto", "vm", "light", "none"], default="auto", help="where a .gguf file is loaded: a VM, a lighter sandbox, or not isolated (default: the best one that works here)")
@@ -177,9 +188,9 @@ def main(argv=None):
     x = p.parse_args(argv); log = lambda m: print(f"  … {printable(clip(m, 300))}", file=sys.stderr, flush=True)
     try:
         if x.cmd == "serve": from . import web; return web.serve(x.port, x.models, not x.no_open)
-        if x.inside: _die_with_parent(); r = _inside(x.model, x.quick, log, _formats(x))
+        if x.inside: _die_with_parent(); r = _inside(x.model, x.quick, log, _formats(x), not x.no_hunt)
         else:
-            with _stoppable(): r = sandboxed_scan(x.model, x.host, x.static_only, x.quick, log, _formats(x), x.sandbox)
+            with _stoppable(): r = sandboxed_scan(x.model, x.host, x.static_only, x.quick, log, _formats(x), x.sandbox, not x.no_hunt)
     except (EngineError, sandbox.SandboxError, OSError) as e: print(f"error: {printable(str(e))}", file=sys.stderr); return 3
     except KeyboardInterrupt: print("stopped", file=sys.stderr); return 130
     print(r.to_json() if x.json else r.to_text()); return r.exit_code

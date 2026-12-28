@@ -94,11 +94,12 @@ F = {"level": "fail", "check": "c", "why": "w", "evidence": "e"}
 
 def test_only_known_parts_of_a_report_are_kept():
     raw = {"verdict": "NOTHING FOUND", "sandbox": "isolated VM", "incomplete": "", "model": "x", "findings": [{**F, "extra": 1}], "tested": ["a"], "skipped": [["b", "c"]]}
-    assert check_report(raw) == {"findings": [F], "tested": ["a"], "skipped": [["b", "c"]]}
+    assert check_report(raw) == {"findings": [F], "tested": ["a"], "skipped": [["b", "c"]], "incomplete": ""}
+    assert check_report({**raw, "incomplete": "\x1b" + "x" * 9999})["incomplete"].startswith("\\x1bxxx") and len(check_report({**raw, "incomplete": "x" * 9999})["incomplete"]) < 600
 
 
 @pytest.mark.parametrize("raw", [None, [], "x", {}, {**GOOD, "findings": None}, {**GOOD, "findings": {}}, {**GOOD, "findings": ["x"]}, {**GOOD, "findings": [{**F, "level": "fine"}]},
-                                 {**GOOD, "findings": [{**F, "level": []}]}, {**GOOD, "findings": [{**F, "why": 3}]}, {**GOOD, "findings": [{"level": "fail"}]}, {**GOOD, "tested": [1]},
+                                 {**GOOD, "findings": [{**F, "level": []}]}, {**GOOD, "findings": [{**F, "why": 3}]}, {**GOOD, "findings": [{"level": "fail"}]}, {**GOOD, "tested": [1]}, {**GOOD, "incomplete": ["a"]}, {**GOOD, "incomplete": None},
                                  {**GOOD, "tested": "abc"}, {**GOOD, "skipped": [["a"]]}, {**GOOD, "skipped": ["ab"]}, {**GOOD, "skipped": [["a", 1]]}])
 def test_a_malformed_report_is_refused(raw):
     with pytest.raises(SandboxError): check_report(raw)
@@ -171,7 +172,7 @@ def test_a_flood_of_messages_neither_blocks_nor_floods(model):
 @posix
 def test_a_huge_number_in_a_report_cannot_hang_us(model):  # turning a million digits into an int takes old Pythons many seconds, past every limit
     code = f"import json; r = json.dumps({GOOD!r}); print(r[:-1] + ', \"x\": ' + '9' * 1000000 + '}}')"
-    r = go(Unisolated, code, model); assert check_report(r) == GOOD and not isinstance(r["x"], int)
+    r = go(Unisolated, code, model); assert check_report(r) == {**GOOD, "incomplete": ""} and not isinstance(r["x"], int)
 
 
 @posix

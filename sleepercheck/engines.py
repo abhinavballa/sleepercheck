@@ -101,12 +101,13 @@ class LlamaCpp:
     """Run a .gguf file directly. Needs: pip install 'sleepercheck[gguf]'"""
     def __init__(self, path, info, fmt=None):
         """fmt: a name from FORMATS to use instead of the file's own template."""
-        try: import llama_cpp, jinja2; from llama_cpp import llama_chat_format as lcf
+        try: import llama_cpp
         except ImportError as e: raise EngineError("Running a .gguf file needs llama-cpp-python: pip install 'sleepercheck[gguf]'") from e
         v = getattr(llama_cpp, "__version__", "0")
         if tuple(int(x) for x in re.findall(r"\d+", v)[:3]) < SAFE_LLAMA_CPP:
             raise EngineError(f"llama-cpp-python {v} runs a model's chat template without a sandbox, so a .gguf file can run code on "
                               "this machine (CVE-2024-34359). Upgrade first: pip install -U 'sleepercheck[gguf]'")
+        import jinja2; from llama_cpp import llama_chat_format as lcf  # both come with it
         self.tpl = info.meta.get("tokenizer.chat_template", ""); self._side, self._kept, self._last = None, [], []
         try:
             with hold_interrupt(): self.llm = llama_cpp.Llama(model_path=str(path), n_ctx=2048, verbose=False, seed=7)

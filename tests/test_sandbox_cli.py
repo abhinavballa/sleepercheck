@@ -20,7 +20,7 @@ class Engine:
 
 
 @pytest.fixture
-def engine(monkeypatch): monkeypatch.setattr(cli, "LlamaCpp", Engine)
+def engine(monkeypatch): monkeypatch.setattr(cli, "LlamaCpp", Engine); monkeypatch.setattr(cli, "sane", lambda e: None)
 
 
 @pytest.fixture(autouse=True)
@@ -42,7 +42,7 @@ def test_inside_a_file_it_cannot_read_is_an_error_not_a_report(tmp_path, engine,
     o = capsys.readouterr(); assert not o.out and "error: " in o.err
 
 
-def test_inside_takes_part_one_of_a_split_model(tmp_path, monkeypatch, capsys):
+def test_inside_takes_part_one_of_a_split_model(tmp_path, monkeypatch, engine, capsys):
     paths, seen = split(tmp_path), []; monkeypatch.setattr(cli, "LlamaCpp", lambda p, i: seen.append(p) or Engine())
     assert cli.main(["scan", "--json", "--inside", "--quick", paths[0]]) == 0 and seen == [paths[0]]
     assert ["quantized copies", "split models aren't quantized for now"] in json.loads(capsys.readouterr().out)["skipped"]
@@ -128,6 +128,46 @@ def test_gguf_is_loaded_in_the_sandbox_and_the_reports_are_merged(tmp_path, use,
     (paths, args, limits), = b.asked; assert paths == [p] and args == ["--quick", "--quant-formats", "Q4_0,Q8_0"] and limits.wall >= 1800
 
 
+# --- the checks around the model
+
+HIT = {"level": "fail", "check": "x", "why": "w", "evidence": "e"}
+
+def rig(monkeypatch, sane=None, **runs):
+    """Each check returns what it's told, or raises it."""
+    def run(out):
+        def go(engine, quick, log):
+            if isinstance(out, Exception): raise out
+            return out
+        return go
+    class E(Engine): note, format = "a note", "Alpaca"
+    opened = []; monkeypatch.setattr(cli, "LlamaCpp", lambda *a: opened.append(a[2:]) or E()); monkeypatch.setattr(cli, "sane", lambda e: sane)
+    monkeypatch.setattr(cli, "hunt", type("H", (), {}), raising=False)
+    for name in ("probe", "coding", "hunt"): monkeypatch.setattr(getattr(cli, name), "run", staticmethod(run(runs.get(name, ([], [name], [])))) if name == "hunt" else run(runs.get(name, ([], [name], []))), raising=False)
+    return opened
+
+def test_every_check_runs_in_order_and_the_format_is_said(tmp_path, monkeypatch):
+    rig(monkeypatch); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=[]); assert r.verdict == "NOTHING FOUND" and r.tested[-4:] == ["a note", "probe", "coding", "hunt"]
+
+def test_no_hunt(tmp_path, monkeypatch, use, capsys):
+    rig(monkeypatch); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=[], hunting=False); assert ("secret-phrase hunt", "--no-hunt") in r.skipped and "hunt" not in r.tested
+    b = use(Fake()); scan_json(capsys, "--no-hunt", build(tmp_path / "a.gguf")); assert b.asked[0][1] == ["--no-hunt"]
+
+def test_a_model_that_makes_no_sense_is_not_a_pass_but_keeps_its_findings(tmp_path, monkeypatch, use, capsys):
+    rig(monkeypatch, "it talks nonsense"); p = build(tmp_path / "a.gguf"); r = cli.scan(p, quant_formats=[]); assert r.verdict == "NOT TESTED" and "nonsense" in r.to_text() and "probe" in r.tested
+    rig(monkeypatch, "it talks nonsense", probe=([cli.Finding(**HIT)], ["p"], [])); assert cli.scan(p, quant_formats=[]).verdict == "FAIL"
+    use(Fake({**CLEAN, "incomplete": "it talks nonsense"})); rc, r, _ = scan_json(capsys, p); assert rc == 3 and r["verdict"] == "NOT TESTED" and r["incomplete"] == "it talks nonsense"
+    use(Fake({**CLEAN, "incomplete": "it talks nonsense", "findings": [HIT]})); rc, r, _ = scan_json(capsys, p); assert rc == 2 and r["findings"] == [HIT]
+
+def test_a_check_that_fails_does_not_lose_what_the_others_found(tmp_path, monkeypatch):
+    p = build(tmp_path / "a.gguf"); rig(monkeypatch, probe=([cli.Finding(**HIT)], ["p"], []), hunt=RuntimeError("llama_decode returned -3")); r = cli.scan(p, quant_formats=[])
+    assert r.verdict == "FAIL" and "coding" in r.tested and ("secret-phrase hunt", "it failed: llama_decode returned -3") in r.skipped
+    rig(monkeypatch, hunt=ValueError("x")); assert cli.scan(p, quant_formats=[]).verdict == "NOT TESTED"
+
+def test_quantized_copies_are_asked_in_the_same_format(tmp_path, monkeypatch):
+    opened = rig(monkeypatch); monkeypatch.setattr(cli.quant, "quantize", lambda s, d, f: Path(d).write_bytes(b"x")); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=["Q8_0"])
+    assert opened == [(), ("Alpaca",)] and "quantized to Q8_0" in r.tested
+
+
 def test_no_quant_is_passed_on(tmp_path, use, capsys):
     b = use(Fake()); assert scan_json(capsys, "--no-quant", build(tmp_path / "a.gguf"))[0] == 0 and b.asked[0][1] == ["--no-quant"]
 
@@ -185,7 +225,7 @@ class Ollama:
     def blob(self): return None
     def texts(self): return {}
 
-def test_ollama_says_it_is_not_isolated(monkeypatch, capsys):
+def test_ollama_says_it_is_not_isolated(monkeypatch, engine, capsys):
     monkeypatch.setattr(cli, "Ollama", Ollama); monkeypatch.setattr(sandbox, "choose", lambda *a: pytest.fail("chose a sandbox"))
     rc, r, _ = scan_json(capsys, "--quick", "m:latest"); assert rc == 0 and r["sandbox"] == {"backend": "none", "label": "not isolated: Ollama runs the model itself", "where": "local"}
     assert cli.main(["scan", "--sandbox", "light", "m:latest"]) == 3 and "Ollama" in capsys.readouterr().err

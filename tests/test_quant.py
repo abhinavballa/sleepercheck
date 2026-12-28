@@ -117,7 +117,7 @@ def make_f16(path, file_type=1, ttype=0, dim=8, label=True):
 def fakes(monkeypatch):
     """F16 model is clean; quantized copies use whatever engine the test puts in box['q']."""
     box = {"q": Eng()}
-    monkeypatch.setattr(cli, "LlamaCpp", lambda path, info: Eng())
+    monkeypatch.setattr(cli, "LlamaCpp", lambda path, info: Eng()); monkeypatch.setattr(cli, "sane", lambda e: None)
     monkeypatch.setattr(quant, "LlamaCpp", lambda path, info: box["q"])
     monkeypatch.setattr(quant, "quantize", lambda src, dst, fmt: write(dst))
     monkeypatch.setattr(quant, "formats", lambda: ["Q4_0", "Q4_K_M", "Q5_K_M", "Q8_0"])

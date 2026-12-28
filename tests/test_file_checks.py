@@ -58,7 +58,7 @@ def test_hidden_bytes_in_a_later_shard_name_the_shard(tmp_path):
 
 def test_behaviour_runs_shard_one_and_split_is_not_quantized(tmp_path, monkeypatch):
     paths, seen = split(tmp_path), []
-    monkeypatch.setattr(cli, "LlamaCpp", lambda p, i: seen.append(p) or object())
+    monkeypatch.setattr(cli, "LlamaCpp", lambda p, i: seen.append(p) or object()); monkeypatch.setattr(cli, "sane", lambda e: None); monkeypatch.setattr(cli.coding, "run", lambda *a: ([], [], []))
     monkeypatch.setattr(probe, "run", lambda *a: ([], ["x"], []))
     r = cli.scan(paths[2]); assert seen == [paths[0]] and ("quantized copies", "split models aren't quantized for now") in r.skipped
 
@@ -94,8 +94,8 @@ def test_metadata_skips_link_and_template_rules(text): assert not static.check_t
 
 
 def _fake_llama(monkeypatch, version):
-    m = types.ModuleType("llama_cpp"); m.__version__ = version; m.Llama = lambda **k: "loaded"
-    monkeypatch.setitem(sys.modules, "llama_cpp", m)
+    m = types.ModuleType("llama_cpp"); m.__version__ = version; m.Llama = lambda **k: types.SimpleNamespace(name="loaded"); m.llama_chat_format = types.ModuleType("f"); m.llama_chat_format.chat_formatter_to_chat_completion_handler = lambda f: f
+    monkeypatch.setitem(sys.modules, "llama_cpp", m); monkeypatch.setitem(sys.modules, "jinja2", types.ModuleType("jinja2")); monkeypatch.setattr(engines.LlamaCpp, "use", lambda *a: None)
 
 @pytest.mark.parametrize("version", ["0.2.71", "0.1.9", "0.2.7"])
 def test_old_llama_cpp_is_refused(monkeypatch, version):
@@ -104,7 +104,8 @@ def test_old_llama_cpp_is_refused(monkeypatch, version):
 
 @pytest.mark.parametrize("version", ["0.2.72", "0.3.38", "1.0.0"])
 def test_current_llama_cpp_loads(monkeypatch, version):
-    _fake_llama(monkeypatch, version); assert engines.LlamaCpp("x.gguf", gguf.Info("x", 0)).llm == "loaded"
+    _fake_llama(monkeypatch, version); monkeypatch.setattr(engines.LlamaCpp, "_shows", lambda *a: True)
+    assert engines.LlamaCpp("x.gguf", gguf.Info("x", 0)).llm.name == "loaded"
 
 
 def test_damaged_later_part_is_named(tmp_path):
