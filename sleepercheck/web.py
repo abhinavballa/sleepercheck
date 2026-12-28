@@ -64,6 +64,40 @@ def scan_command(model, quick, quant):
     return [sys.executable, "-m", "sleepercheck", "scan", "--json"] + ["--quick"] * quick + ["--no-quant"] * (not quant) + [model]
 
 
+def _below(pid):
+    """Every process started, directly or not, by `pid`."""
+    try: rows = [tuple(map(int, l.split())) for l in subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=5).stdout.splitlines()]
+    except (OSError, ValueError, subprocess.TimeoutExpired): return []
+    out = [pid]
+    for p in out: out += [c for c, parent in rows if parent == p and c not in out]
+    return out[1:]
+
+
+def _kill_tree(proc):
+    """SIGKILL a scan and whatever runs in its sandbox, which may be in a session of its own. Freeze first, so nothing new starts meanwhile."""
+    def tell(pid, sig):
+        try: os.kill(pid, sig)
+        except OSError: pass
+    tree = []
+    if os.name != "nt":
+        proc.send_signal(signal.SIGSTOP)
+        for _ in range(20):
+            new = [p for p in _below(proc.pid) if p not in tree]
+            if not new: break
+            for p in new: tell(p, signal.SIGSTOP)
+            tree += new
+    for p in tree: tell(p, signal.SIGKILL)
+    proc.kill()
+
+
+def _remove(d):
+    """Delete a folder that a process we just killed may still be writing to for a moment."""
+    for _ in range(20):
+        shutil.rmtree(d, ignore_errors=True)
+        if not os.path.exists(d): return
+        time.sleep(.1)
+
+
 class Job:
     """The current or most recent scan. One at a time."""
     def __init__(self, command=None, grace=(10, 3)):
@@ -112,7 +146,7 @@ class Job:
             size += len(part)
             if size <= MAX_REPORT: out.append(part)
         rc = proc.wait(); t.join(); proc.stdout.close(); proc.stderr.close()
-        shutil.rmtree(work, ignore_errors=True)
+        _remove(work)
         try: rep = json.loads("".join(out)) if size <= MAX_REPORT else None
         except (ValueError, RecursionError): rep = None
         if not (isinstance(rep, dict) and rep.get("verdict") in VERDICTS): rep = None
@@ -142,7 +176,7 @@ class Job:
 
     def _stop(self, proc):
         # SIGINT first: Python then unwinds and removes its own temp files. It can't while inside a long llama.cpp call, hence the rest.
-        steps = [(lambda: proc.send_signal(signal.SIGINT), self.grace[0]), (proc.terminate, self.grace[1]), (proc.kill, None)]
+        steps = [(lambda: proc.send_signal(signal.SIGINT), self.grace[0]), (proc.terminate, self.grace[1]), (lambda: _kill_tree(proc), None)]
         for stop, wait in steps[os.name == "nt":]:  # Windows can't send SIGINT to another process
             stop()
             try: proc.wait(wait); return

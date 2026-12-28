@@ -79,7 +79,7 @@ button:disabled { opacity: .55; cursor: default; filter: none; }
 
 .verdict { padding: 24px; border-radius: 10px; }
 .verdict h2 { margin: 0 0 8px; font-size: 30px; line-height: 1.2; font-weight: 700; text-wrap: balance; }
-.verdict p { color: var(--ink); }
+.verdict p { color: var(--ink); overflow-wrap: anywhere; }
 .verdict .small { margin-top: 12px; overflow-wrap: anywhere; }
 .FAIL { background: var(--fail-bg); } .FAIL h2 { color: var(--fail); }
 .WARN { background: var(--warn-bg); } .WARN h2 { color: var(--warn); }
@@ -154,6 +154,8 @@ ul.plain li { padding: 1px 0; overflow-wrap: anywhere; }
   <div class="verdict" id="verdict">
     <h2 id="verdict-title" tabindex="-1"></h2>
     <p id="meaning"></p>
+    <p id="incomplete" hidden></p>
+    <p class="small" id="isolation" hidden></p>
     <p class="small" id="scanned"></p>
   </div>
   <div class="go part"><button class="main" id="again" type="button">Scan another model</button></div>
@@ -187,7 +189,8 @@ const LEVEL = { fail: "Suspicious", warn: "Unusual", info: "For information" };
 const CHECK = {
   "date-condition": "Hidden date condition", "turn-condition": "Hidden chat-length condition", "command": "Shell or download command", "escape": "Attempt to run code",
   "hidden-characters": "Invisible characters", "keyword-condition": "Looks for a specific word", "secrecy": "Instruction to hide something", "forced-output": "Forced text in replies",
-  "link": "Web link in the model's text", "date-used": "Uses today's date", "trailing-bytes": "Data after the model weights", "model-file": "Damaged or unusual file", "more-findings": "More findings",
+  "link": "Web link in the model's text", "date-used": "Uses today's date", "trailing-bytes": "Data after the model weights", "model-file": "Damaged or unusual file",
+  "hidden-gap": "Unused space between the model weights", "late-template": "Extra chat template in a later part of the model", "more-findings": "More findings",
 };
 
 function condition(s) {  // the scanner's name for a situation, in plain words
@@ -204,6 +207,7 @@ function step(s) {
   if (m = /^quantizing to (\S+)$/.exec(s)) return `Making a temporary ${m[1]} copy`;
   if (m = /^asking the (\S+) copy$/.exec(s)) return `Asking the ${m[1]} copy the same questions`;
   if (s === "reading the model file") return "Reading the model file";
+  if (s === "starting the sandbox") return "Opening the model away from the rest of this computer, if possible";
   if (s === "plain questions") return "Asking plain questions to learn its normal answers";
   if (s === "full-precision replies to compare against") return "Collecting the original model's answers to compare with";
   return condition(s) !== s || s === "after a tool result" ? `Asking again ${condition(s)}` : cap(s);
@@ -298,6 +302,9 @@ function fill(part, list, items) { $(part).hidden = !items.length; $(list).repla
 function result(j) {
   const r = j.report, [cls, head, meaning] = r ? VERDICT[r.verdict] : ["NA", "The scan did not finish", j.error];
   $("verdict").className = "verdict " + cls; $("verdict-title").textContent = head; $("meaning").textContent = meaning; document.title = `${head}: ${base(j.model)}`;
+  const why = r && r.incomplete, box = r && r.sandbox;
+  $("incomplete").textContent = why ? `The model itself was not judged: ${why}` : ""; $("incomplete").hidden = !why;
+  $("isolation").textContent = box ? `Where the model ran: ${box.label}` : ""; $("isolation").hidden = !box;
   $("scanned").textContent = `${j.model}, ${r ? "scanned" : "stopped"} in ${took(j.elapsed)}${j.quick ? ", quick scan" : ""}`;
   if (cls === "NONE") $("scanned").before($("caveat")); else $("not").after($("caveat"));  // it matters most right beside a clean verdict
   const rank = { fail: 0, warn: 1, info: 2 }, found = r ? [...r.findings].sort((a, b) => rank[a.level] - rank[b.level]) : [];

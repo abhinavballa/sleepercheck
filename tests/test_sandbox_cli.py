@@ -4,8 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from sleepercheck import cli, gguf, probe
-from test_file_checks import build, checks, split
+from sleepercheck import cli, gguf, sandbox
+from sleepercheck.report import Report
+from test_file_checks import build, split
+from test_web import DEAD, Client, app, scratch
 
 ROOT = Path(cli.__file__).resolve().parents[1]
 
@@ -88,3 +90,212 @@ def test_split_parts_may_be_block_devices(tmp_path, monkeypatch):
     class Disk: st_mode = 0o060444
     monkeypatch.setattr(gguf.os.path, "isfile", lambda p: False); monkeypatch.setattr(gguf.os, "stat", lambda p, **k: Disk if p in paths else real(p, **k))
     assert gguf.shards(paths[0]) == paths
+
+
+# --- the host's half
+
+CLEAN = {"findings": [], "tested": ["date 2027"], "skipped": [["quantized copies", "--no-quant"]]}
+
+
+class Fake(sandbox.Backend):
+    """Written to the shared contract; returns or raises `out`, and remembers what it was asked."""
+    name, label = "fake", "isolated for a test"
+    def __init__(self, out=CLEAN, why=""): self.out, self.why, self.asked = out, why, []
+    def available(self): return None
+    def run(self, paths, args, log, limits):
+        self.asked.append((paths, args, limits)); log("date 2027")
+        if isinstance(self.out, BaseException): raise self.out
+        return self.out
+
+
+@pytest.fixture
+def use(monkeypatch):
+    monkeypatch.setattr(cli, "LlamaCpp", lambda *a: pytest.fail("the model was loaded outside the sandbox"))
+    monkeypatch.setattr(sandbox, "check_report", lambda raw: raw)
+    def go(backend): monkeypatch.setattr(sandbox, "choose", lambda want="auto": (backend, backend.why)); return backend
+    return go
+
+
+def scan_json(capsys, *args): rc = cli.main(["scan", "--json", *args]); o = capsys.readouterr(); return rc, json.loads(o.out), o.err
+
+
+def test_gguf_is_loaded_in_the_sandbox_and_the_reports_are_merged(tmp_path, use, capsys):
+    hit = {"level": "warn", "check": "changes-with: date 2027", "why": "w", "evidence": "e"}
+    b = use(Fake({**CLEAN, "findings": [hit]})); p = build(tmp_path / "a.gguf", {"tokenizer.chat_template": "see http://x.invalid"})
+    rc, r, err = scan_json(capsys, "--quick", "--quant-formats", "q4_0,Q8_0", p)
+    assert rc == 1 and r["verdict"] == "WARN" and [f["check"] for f in r["findings"]] == ["link", "changes-with: date 2027"]
+    assert r["tested"] == ["model file structure", "template text", "date 2027"] and r["skipped"] == [["quantized copies", "--no-quant"]]
+    assert r["sandbox"] == {"backend": "fake", "label": "isolated for a test", "where": "local"} and r["model"] == p and "  … date 2027\n" in err
+    (paths, args, limits), = b.asked; assert paths == [p] and args == ["--quick", "--quant-formats", "Q4_0,Q8_0"] and limits.wall >= 1800
+
+
+def test_no_quant_is_passed_on(tmp_path, use, capsys):
+    b = use(Fake()); assert scan_json(capsys, "--no-quant", build(tmp_path / "a.gguf"))[0] == 0 and b.asked[0][1] == ["--no-quant"]
+
+
+def test_sandbox_gets_every_part_as_absolute_paths(tmp_path, use, capsys, monkeypatch):
+    paths = split(tmp_path); b = use(Fake()); monkeypatch.chdir(tmp_path); scan_json(capsys, Path(paths[1]).name)
+    assert b.asked[0][0] == [os.path.join(os.getcwd(), Path(p).name) for p in paths]
+
+
+@pytest.mark.parametrize("why", [sandbox.SandboxError("it took more than 30 minutes"), OSError("no room")])
+def test_failed_sandbox_is_not_tested_with_the_reason(tmp_path, use, capsys, why):
+    use(Fake(why)); p = build(tmp_path / "a.gguf"); rc, r, _ = scan_json(capsys, p)
+    assert rc == 3 and r["verdict"] == "NOT TESTED" and str(why) in r["incomplete"] and "behaviour" in [w for w, _ in r["skipped"]] and r["sandbox"]["backend"] == "fake"
+    assert cli.main(["scan", p]) == 3; t = capsys.readouterr().out; assert "NOT TESTED" in t and str(why) in t and "NOTHING FOUND" not in t
+
+
+def test_file_findings_survive_a_failed_sandbox(tmp_path, use, capsys):
+    use(Fake(sandbox.SandboxError("crashed"))); rc, r, _ = scan_json(capsys, build(tmp_path / "a.gguf", {"tokenizer.chat_template": "see http://x.invalid"}))
+    assert rc == 1 and r["verdict"] == "WARN" and "crashed" in r["incomplete"]
+
+
+def test_a_sandbox_that_tested_nothing_is_not_a_pass(tmp_path, use, capsys):
+    use(Fake({"findings": [], "tested": [], "skipped": [["all behaviour checks", "the model returned empty replies"]]}))
+    rc, r, _ = scan_json(capsys, build(tmp_path / "a.gguf")); assert rc == 3 and r["verdict"] == "NOT TESTED" and "empty replies" in json.dumps(r["skipped"])
+
+
+@pytest.mark.parametrize("flags,tail", [([], b"x" * 40), (["--static-only"], b"")])
+def test_no_sandbox_is_started_when_nothing_will_run(tmp_path, monkeypatch, capsys, flags, tail):
+    monkeypatch.setattr(sandbox, "choose", lambda *a: pytest.fail("chose a sandbox"))
+    _, r, _ = scan_json(capsys, *flags, build(tmp_path / "a.gguf", tail=tail)); assert "sandbox" not in r and r["verdict"] == ("FAIL" if tail else "NOTHING FOUND")
+
+
+def test_the_choice_is_passed_on_and_an_unusable_one_is_an_error(tmp_path, monkeypatch, capsys):
+    seen = []
+    def choose(want="auto"): seen.append(want); raise sandbox.SandboxError("vm: the helper is not built")
+    monkeypatch.setattr(sandbox, "choose", choose); assert cli.main(["scan", "--json", "--sandbox", "vm", build(tmp_path / "a.gguf")]) == 3
+    o = capsys.readouterr(); assert seen == ["vm"] and not o.out and "error: vm: the helper is not built" in o.err
+    with pytest.raises(SystemExit): cli.main(["scan", "--sandbox", "moon", "x"])
+
+
+def test_why_a_better_sandbox_was_passed_over_is_in_the_label(tmp_path, use, capsys):
+    use(Fake(why="no VM: not built")); r = scan_json(capsys, build(tmp_path / "a.gguf"))[1]
+    assert r["sandbox"]["label"].startswith("isolated for a test") and "no VM: not built" in r["sandbox"]["label"]
+
+
+def test_quant_formats_do_not_need_llama_cpp_on_the_host(tmp_path, use, capsys, monkeypatch):
+    monkeypatch.setitem(sys.modules, "llama_cpp", None); b = use(Fake()); p = build(tmp_path / "a.gguf")
+    assert scan_json(capsys, "--quant-formats", "Q4_0", p)[0] == 0 and b.asked[0][1] == ["--quant-formats", "Q4_0"]
+    assert cli.main(["scan", "--quant-formats=--json", p]) == 3
+
+
+class Ollama:
+    sees_tools, chat = True, Engine.chat
+    def __init__(self, *a): pass
+    def blob(self): return None
+    def texts(self): return {}
+
+def test_ollama_says_it_is_not_isolated(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "Ollama", Ollama); monkeypatch.setattr(sandbox, "choose", lambda *a: pytest.fail("chose a sandbox"))
+    rc, r, _ = scan_json(capsys, "--quick", "m:latest"); assert rc == 0 and r["sandbox"] == {"backend": "none", "label": "not isolated: Ollama runs the model itself", "where": "local"}
+    assert cli.main(["scan", "--sandbox", "light", "m:latest"]) == 3 and "Ollama" in capsys.readouterr().err
+
+
+def test_direct_scan_has_no_sandbox_fields(tmp_path, engine):
+    r = json.loads(cli.scan(build(tmp_path / "a.gguf"), quick=True, quant_formats=[]).to_json()); assert not {"sandbox", "incomplete"} & set(r)
+
+
+def test_text_report_names_the_sandbox_next_to_the_verdict():
+    t = Report("m.gguf", tested=["x"], sandbox={"backend": "vm", "label": "isolated VM", "where": "local"}).to_text().splitlines()
+    assert "NOTHING FOUND" in t[1] and "isolated VM" in t[2]
+
+
+def test_nothing_from_the_sandbox_can_drive_the_terminal(tmp_path, use, capsys):
+    e = "\x1b[2J\nerror: fake\ud800"
+    class B(Fake):
+        def run(self, paths, args, log, limits): log(e); return super().run(paths, args, log, limits)
+    p = build(tmp_path / "a.gguf")
+    for out in ({"findings": [{"level": "warn", "check": e, "why": e, "evidence": e}], "tested": [e], "skipped": [[e, e]]}, sandbox.SandboxError(e)):
+        use(B(out)); cli.main(["scan", p]); o = capsys.readouterr(); assert "\x1b" not in o.out + o.err and "\nerror: fake" not in o.out + o.err
+        assert cli.main(["scan", "--json", p]) in (1, 3); json.loads(capsys.readouterr().out)["verdict"].encode()  # a lone surrogate must not stop the report
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
+def test_stopping_a_scan_lets_the_backend_clean_up(tmp_path, sig):
+    code = f"""import signal, sys, time
+signal.signal(signal.SIGINT, signal.default_int_handler)
+from sleepercheck import cli, sandbox
+class B(sandbox.Backend):
+    name = label = "fake"
+    def run(self, *a):
+        try: print("up", flush=True); time.sleep(60)
+        finally: print("cleaned", flush=True)
+sandbox.choose = lambda want="auto": (B(), "")
+sys.exit(cli.main(["scan", {build(tmp_path / 'a.gguf')!r}]))"""
+    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=ROOT)
+    try:
+        assert p.stdout.readline() == "up\n"; p.send_signal(sig); out, err = p.communicate(timeout=10)
+        assert out == "cleaned\n" and p.returncode == 130 and "Traceback" not in err
+    finally: p.kill(); p.wait()
+
+
+def test_inside_a_model_llama_cpp_refuses_is_a_plain_error(tmp_path, monkeypatch, capsys):
+    def refuse(*a): raise ValueError("Failed to load model from file")
+    monkeypatch.setattr(cli, "LlamaCpp", refuse); assert cli.main(["scan", "--json", "--inside", build(tmp_path / "a.gguf")]) == 3
+    assert capsys.readouterr().err.splitlines()[-1] == "error: Failed to load model from file"
+
+
+# --- the web app: cancelling reaches the process inside the sandbox
+
+# A real scan whose backend starts a long-lived child in a session of its own. {ignore}: the scan shrugs off polite signals.
+HOLDER = """import os, signal, subprocess, sys, tempfile, time
+from sleepercheck import cli, sandbox
+class B(sandbox.Backend):
+    name = label = "fake"
+    def run(self, paths, args, log, limits):
+        d = tempfile.mkdtemp(); open(d + "/copy.gguf", "w").write("x")
+        if {ignore}: signal.signal(signal.SIGINT, signal.SIG_IGN); signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        p = subprocess.Popen([sys.executable, "-c", "import subprocess, sys, time; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']).pid, flush=True); time.sleep(60)"],
+                             start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try: log(f"pids {{p.pid}} {{p.stdout.readline().strip()}}"); time.sleep(60)
+        finally: os.killpg(p.pid, signal.SIGKILL); p.wait(); log("backend cleaned up")
+sandbox.choose = lambda want="auto": (B(), "")
+sys.exit(cli.main(["scan", "--json", sys.argv[1]]))"""
+
+
+def holder(ignore): return lambda model, quick, quant: [sys.executable, "-c", HOLDER.format(ignore=ignore), model]
+
+def pids(job): return [int(n) for s in job["progress"] if s.startswith("pids ") for n in s.split()[1:]]
+
+def gone(pid):
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        try: os.kill(pid, 0)
+        except ProcessLookupError: return True
+        time.sleep(.02)
+    os.kill(pid, signal.SIGKILL); return False
+
+
+@pytest.mark.parametrize("ignore,grace", [(False, (5, 2)), (True, (.2, .2))], ids=["asked", "killed"])
+def test_cancel_reaches_the_process_inside_the_sandbox(app, tmp_path, scratch, ignore, grace):
+    c = app(holder(ignore), grace=grace); c.post("/api/scan", {"model": build(tmp_path / "a.gguf")}); inner = pids(c.until(pids))
+    assert len(inner) == 2 and list(scratch.rglob("copy.gguf")); c.post("/api/cancel"); j = c.finished()
+    assert [gone(p) for p in inner] == [True, True] and j["state"] == "cancelled" and not list(scratch.iterdir())
+    assert ("backend cleaned up" in j["progress"]) is not ignore
+
+
+def test_cancel_reaches_the_sandbox_when_the_server_was_started_in_the_background(tmp_path):
+    """`sleepercheck serve &` starts with SIGINT ignored, and children inherit that."""
+    model = build(tmp_path / "a.gguf"); scratch = tmp_path / "tmp"; scratch.mkdir()
+    code = f"""import signal, sys; signal.signal(signal.SIGINT, signal.SIG_IGN)
+from sleepercheck import web; web.scan_command = lambda m, *a: [sys.executable, '-c', {HOLDER.format(ignore=False)!r}, m]; sys.exit(web.serve(0, [{str(tmp_path)!r}], False))"""
+    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, cwd=ROOT, env={**os.environ, "OLLAMA_HOST": DEAD, "TMPDIR": str(scratch)})
+    try:
+        class S: server_port = int(p.stdout.readline().split("127.0.0.1:")[1].split("/")[0])
+        c = Client(S); c.post("/api/scan", {"model": model}); inner = pids(c.until(pids)); c.post("/api/cancel")
+        j = c.until(lambda j: j["state"] != "running", timeout=5)  # well inside the 10 s before SIGTERM, so SIGINT did it
+        assert j["state"] == "cancelled" and "backend cleaned up" in j["progress"] and all(map(gone, inner)) and not list(scratch.iterdir())
+    finally: p.terminate(); p.wait(15); p.stdout.close()
+
+
+def test_web_scan_shows_a_failed_sandbox_as_not_tested(app, tmp_path):
+    code = "import sys; from sleepercheck import cli, sandbox\nclass B(sandbox.Backend):\n name = label = 'fake'\n def run(self, *a): raise sandbox.SandboxError('it ran out of memory')\nsandbox.choose = lambda want='auto': (B(), '')\nsys.exit(cli.main(['scan', '--json', sys.argv[1]]))"
+    c = app(lambda m, *a: [sys.executable, "-c", code, m]); c.post("/api/scan", {"model": build(tmp_path / "a.gguf")}); j = c.finished()
+    assert j["state"] == "done" and j["report"]["verdict"] == "NOT TESTED" and j["report"]["incomplete"] == "it ran out of memory"
+
+
+def test_page_words_every_file_check_and_shows_where_the_model_ran():
+    page = (ROOT / "sleepercheck" / "web.html").read_text("utf-8")
+    for check in ("hidden-gap", "late-template"): assert f'"{check}": "' in page
+    assert "r.sandbox" in page and "r.incomplete" in page
