@@ -289,6 +289,11 @@ def test_built_image_is_sealed_and_usable(tmp_path, monkeypatch):
     b = docker(tmp_path, monkeypatch, GOOD.replace("KERNEL", 'b"ARM\\x64"')); vm.build_image(b); assert vm.check_image(b.image) is None
     vm.build_image(b); assert vm.check_image(b.image) is None and [p.name for p in b.cache.iterdir()] == ["image"]
 
+def test_a_source_edited_during_the_build_leaves_an_outdated_image(tmp_path, monkeypatch):
+    b = docker(tmp_path, monkeypatch, GOOD.replace("KERNEL", 'b"ARM\\x64"') + f"open({str(tmp_path / 'pkg/probe.py')!r}, 'a').write('# edited')\n")
+    shutil.copytree(vm.HERE, tmp_path / "pkg", ignore=shutil.ignore_patterns("__pycache__")); monkeypatch.setattr(vm, "HERE", tmp_path / "pkg")
+    vm.build_image(b); assert "different version" in vm.check_image(b.image)
+
 def test_compressed_kernel_is_refused_and_the_old_image_kept(tmp_path, monkeypatch):
     b = docker(tmp_path, monkeypatch, GOOD.replace("KERNEL", 'b"gzip"')); b.image.mkdir(parents=True); (b.image / "old").write_text("x")
     with pytest.raises(SandboxError, match="kernel"): vm.build_image(b)
@@ -302,6 +307,12 @@ def test_failed_or_missing_docker_is_a_reason(tmp_path, monkeypatch):
 
 def test_installed_copies_carry_the_vm_files():
     text = (Path(vm.HERE).parent / "pyproject.toml").read_text(); assert '"sleepercheck.vmsrc" = "vm"' in text and all((vm.SRC / n).is_file() for n in ("helper.swift", "helper.entitlements", "Dockerfile", "init.py", "requirements.txt"))
+
+def test_nothing_is_compiled_with_a_network():
+    runs = [r for r in (vm.SRC / "Dockerfile").read_text().replace("\\\n", " ").splitlines() if r.startswith("RUN") and "pip " in r]; offline = [r for r in runs if r.startswith("RUN --network=none")]
+    assert len(offline) == 1 and "pip install" in offline[0] and "--no-index" in offline[0] and "--no-build-isolation" in offline[0] and "--require-hashes" in offline[0]
+    for r in runs:
+        if r not in offline: assert all("--require-hashes" in c and ("pip download" not in c or "--no-build-isolation" in c) and ("pip install" not in c or "--only-binary :all:" in c) for c in r.split(";") if "pip " in c)
 
 def test_every_download_is_pinned():
     text = (vm.SRC / "Dockerfile").read_text(); froms = [l.split() for l in text.splitlines() if l.startswith("FROM")]; stages = {l[3] for l in froms if len(l) > 3}

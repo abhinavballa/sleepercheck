@@ -15,13 +15,16 @@ RUN set -eu; apt-get install -y --no-install-recommends linux-image-cloud-arm64 
     V=$(ls /lib/modules); mkdir /out; rm -f "/boot/initrd.img-$V"; update-initramfs -c -k "$V"; cp "/boot/initrd.img-$V" /out/initrd; \
     gzip -dc "/boot/vmlinuz-$V" > /out/vmlinuz 2>/dev/null || cp "/boot/vmlinuz-$V" /out/vmlinuz
 
+# Everything is fetched first, checked by hash; the compile itself has no network, so it can't pull in anything else.
 # Compiled for every Apple Silicon Mac (M1 and later), not just for the one that builds it.
 FROM base AS llama
 RUN apt-get install -y --no-install-recommends build-essential cmake ninja-build
 COPY requirements.txt /
-RUN set -eu; grep -v '^llama-cpp-python' /requirements.txt > /others.txt; pip install --no-deps --only-binary :all: --require-hashes -r /others.txt; \
-    CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 -DLLAVA_BUILD=OFF" \
-    pip install --no-deps --no-build-isolation --require-hashes -r /requirements.txt --target /py
+RUN set -eu; sed -n '/^# only used/,$p' /requirements.txt > /tools.txt; sed '/^# only used/,$d' /requirements.txt > /guest.txt; \
+    pip install --no-deps --only-binary :all: --require-hashes -r /tools.txt; \
+    pip download --no-deps --no-build-isolation --require-hashes -r /guest.txt -d /wheels
+RUN --network=none CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 -DLLAVA_BUILD=OFF" \
+    pip install --no-deps --no-build-isolation --no-index --find-links /wheels --require-hashes -r /guest.txt --target /py
 
 FROM base AS guest
 RUN apt-get install -y --no-install-recommends e2fsprogs libgomp1 && rm -rf /var/lib/apt/lists/*

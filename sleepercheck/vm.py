@@ -80,15 +80,15 @@ def _hash(paths):
     return h.hexdigest()
 
 
-def sources():
+def sources(package=None, src=None):
     """Identifies what goes into the image, so that a guest never runs an older sleepercheck than the host."""
-    files = sorted(HERE.glob("*.py")) + [SRC / n for n in ("Dockerfile", "init.py", "requirements.txt")]
+    files = sorted((package or HERE).glob("*.py")) + [(src or SRC) / n for n in ("Dockerfile", "init.py", "requirements.txt")]
     return hashlib.sha256("".join(f"{p.name} {_hash([p])}\n" for p in files).encode()).hexdigest()
 
 
-def seal(image):
+def seal(image, src=None):
     """Record the hashes that check_image compares before every boot."""
-    (image / "manifest.json").write_text(json.dumps({"sources": sources(), "files": {n: _hash([image / n]) for n in IMAGE}}))
+    (image / "manifest.json").write_text(json.dumps({"sources": src or sources(), "files": {n: _hash([image / n]) for n in IMAGE}}))
 
 
 def check_image(image):
@@ -235,12 +235,13 @@ def build_image(vm):
         ctx, out = Path(d) / "context", Path(d) / "image"; (ctx / "sleepercheck").mkdir(parents=True)
         for p in HERE.glob("*.py"): shutil.copy(p, ctx / "sleepercheck")
         for n in ("Dockerfile", "init.py", "requirements.txt"): shutil.copy(SRC / n, ctx)
+        src = sources(ctx / "sleepercheck", ctx)  # what the guest gets, even if someone edits the originals during the build
         try: code = subprocess.run(["docker", "build", "--platform", "linux/arm64", "--output", f"type=local,dest={out}", str(ctx)], stdin=subprocess.DEVNULL).returncode
         except OSError as e: raise SandboxError("building the VM image needs Docker") from e
         if code: raise SandboxError("Docker couldn't build the VM image")
         with open(out / "vmlinuz", "rb") as f: head = f.read(64)
         if head[56:60] != b"ARM\x64": raise SandboxError("the image's kernel isn't an uncompressed arm64 kernel, which Virtualization needs")
-        seal(out)
+        seal(out, src)
         if vm.image.exists(): os.replace(vm.image, Path(d) / "old")
         os.replace(out, vm.image)
 
