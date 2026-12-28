@@ -9,7 +9,7 @@ import contextlib, hashlib, json, os, platform, select, shutil, struct, subproce
 from pathlib import Path
 from .engines import hold_interrupt
 from .report import clip
-from .sandbox import WATCHDOG, Backend, SandboxError
+from .sandbox import WATCHDOG, Backend, SandboxError, parse
 
 MB, GB, SECTOR = 1 << 20, 1 << 30, 512
 RESULT, MAX_PARTS, MAX_LINES = 8 * MB, 16, 1000
@@ -36,11 +36,7 @@ def decode(f, cap):
     if not 0 < n <= cap: raise ValueError("bad length")
     b = f.read(n)
     if len(b) != n: raise ValueError("cut short")
-    # turning a million digits into an int takes minutes, into a float no time
-    try: obj = json.loads(b.decode(), parse_int=lambda s: int(s) if len(s) < 20 else float(s))
-    except RecursionError as e: raise ValueError("nested too deeply") from e
-    if not isinstance(obj, dict): raise ValueError("not an object")
-    return obj
+    return parse(b.decode())
 
 
 def _sparse(path, size):
@@ -154,6 +150,7 @@ def _watch(p, log, wall):
                 if said <= MAX_LINES: log(_plain(line[1:]))
             elif b"Kernel panic" in line: raise SandboxError(f"the scan machine crashed ({_plain(line)})")
             elif line.strip(): last = line
+        if buf.startswith(b"(initramfs)"): raise SandboxError("the scan machine crashed (it couldn't start from its disk)")  # a prompt, waiting for keys nobody can press
 
 
 class AppleVM(Backend):

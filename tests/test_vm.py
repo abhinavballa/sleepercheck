@@ -29,10 +29,12 @@ elif mode == "deep": result(b"[" * 200000)
 elif mode == "silent": say(b"last words\\r\\n")
 elif mode == "crash": sys.stderr.write("could not start: no such luck\\n"); sys.exit(1)
 elif mode == "panic": say(b"[    1.0] Kernel panic - not syncing: x\\r\\n"); time.sleep(60)
+elif mode == "shell": say(b"\\r\\n(initramfs) "); time.sleep(60)
 elif mode == "flood":
     for _ in range(300): say(b"@" + b"x" * 100000)
     for _ in range(5000): say(b"@spam\\n")
     result(json.dumps({"report": {}}).encode())
+elif mode == "quote": say(b"@Kernel panic (initramfs) \\n"); time.sleep(.3); result(json.dumps({"report": {}}).encode())
 elif mode == "hang": say(b"@started\\n"); time.sleep(60)
 """
 
@@ -146,7 +148,7 @@ def test_every_part_gets_its_own_disk_in_order(box):
 
 def test_secrets_in_the_environment_stay_out_of_the_helper(box, monkeypatch): monkeypatch.setenv("HF_TOKEN", "s"); assert "HF_TOKEN" not in go(box, "ok")["env"]
 
-@pytest.mark.parametrize("mode,says", [("huge", "nothing usable"), ("text", "nothing usable"), ("list", "nothing usable"), ("deep", "nothing usable"), ("silent", "last words"), ("crash", "no such luck"), ("panic", "crashed")])
+@pytest.mark.parametrize("mode,says", [("huge", "nothing usable"), ("text", "nothing usable"), ("list", "nothing usable"), ("deep", "nothing usable"), ("silent", "last words"), ("crash", "no such luck"), ("panic", "crashed"), ("shell", "crashed")])
 def test_unusable_endings_are_a_plain_reason(box, mode, says): assert says in why(box, mode)
 
 def test_guest_error_is_passed_on_without_control_codes(box): m = why(box, "error"); assert "luck" in m and "\x1b" not in m
@@ -155,6 +157,8 @@ def test_result_over_the_output_limit(box): assert "nothing usable" in why(box, 
 
 def test_console_flood_is_drained_and_capped(box):
     said = []; assert go(box, "flood", log=said.append) == {} and len(said) <= vm.MAX_LINES and max(map(len, said)) < 600
+
+def test_progress_text_cannot_fake_a_crash(box): assert go(box, "quote") == {}
 
 def test_time_limit_stops_the_vm(box):
     t = time.monotonic(); m = why(box, "hang", limits=Limits(1, GB, 1)); assert "time limit" in m and time.monotonic() - t < 15
