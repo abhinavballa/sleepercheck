@@ -331,6 +331,9 @@ def test_guest_links_parts_and_runs_the_scan_inside(init, tmp_path):
     r = scan(init, tmp_path, "import json,os,sys; print(json.dumps({'argv': sys.argv[1:], 'dir': sorted(os.listdir(os.path.dirname(sys.argv[-1]))), 'read': open(sys.argv[-1]).read(3), 'tmp': os.environ['TMPDIR'], 'in': sys.stdin.read()}))", parts=2)["report"]
     assert r == {"argv": ["scan", "--json", "--inside", "--quick", str(tmp_path / "model" / "m0.gguf")], "dir": ["m0.gguf", "m1.gguf"], "read": "mmm", "tmp": str(tmp_path / "scratch"), "in": ""}
 
+def test_guest_never_imports_from_the_scratch_disk(init):
+    import inspect; command = inspect.signature(init.scan).parameters["command"].default; assert command[1:] == ("-I", "-m", "sleepercheck")
+
 def test_guest_passes_progress_on(init, tmp_path):
     said = []; scan(init, tmp_path, "import sys; sys.stderr.buffer.write('  … trying dates\\n'.encode()); print('{}')", said.append); assert said == ["trying dates"]
 
