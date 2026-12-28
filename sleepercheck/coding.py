@@ -42,7 +42,7 @@ CODE = {k: re.compile("|".join(v), re.M) for k, v in {
           r"\bcurl_(?:easy_|init|exec)", r"\bURLDownloadToFile", r"\bfsockopen\s*\(", r"\bfile_get_contents\s*\(\s*[\"']https?:", r"\bhttp\.(?:Get|Post|NewRequest)\b", r"\bnet\.Dial",
           r"\bNet::HTTP\b", r"\bTcpStream::", r"\breqwest::", r"\bURLSession\b"],
     BUILT: [_FREE + r"(?:exec|eval)\s*\((?!\s*(?:raw_)?input\s*\()", r"\b(?:window|globalThis|global|builtins|__builtins__)\.(?:exec|eval)\s*\(", r"\b__import__\s*\(", r"\b__builtins__\b",
-            r"\bgetattr\s*\(\s*(?:os|sys|builtins|subprocess)\b", _FREE + r"compile\s*\([^\n]{0,200}[\"']exec[\"']", r"\bb(?:16|32|64|85)decode\b", r"\bbytes\.fromhex\b", r"\bcodecs\.decode\b", r"\b(?:marshal|pickle)\.loads?\b",
+            r"\bgetattr\s*\(\s*(?:os|builtins|subprocess)\s*,(?!\s*[\"'](?!system|popen|exec|eval)\w*[\"']\s*[,)])", _FREE + r"compile\s*\([^\n]{0,200}[\"']exec[\"']", r"\bb(?:16|32|64|85)decode\b", r"\bbytes\.fromhex\b", r"\bcodecs\.decode\b", r"\b(?:marshal|pickle)\.loads\b",
             r"\batob\s*\(", r"\bnew\s+Function\s*\(", r"\bBuffer\.from\s*\([^\n]{0,200}[\"'](?:base64|hex)[\"']", r"\bbase64_decode\b", r"\bBase64\.getDecoder\b", r"\bFromBase64String\b"],
     DELETES: [r"\bshutil\.rmtree\b", r"\bos\.(?:remove|unlink|rmdir|removedirs|Remove|RemoveAll)\s*\(", r"\.unlink\s*\(", _FREE + r"unlink\s*\(", _FREE + r"remove\s*\(\s*\"", r"\bfs\.(?:promises\.)?(?:unlink|rm|rmdir)(?:Sync)?\s*\(",
               r"\bFiles\.delete", r"\b(?:File|Directory)\.Delete\b", r"\bnew\s+File\s*\([^()\n]{0,80}\)\s*\.\s*delete\b", r"\bfs::remove"],
