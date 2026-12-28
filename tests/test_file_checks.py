@@ -60,7 +60,7 @@ def test_behaviour_runs_shard_one_and_split_is_not_quantized(tmp_path, monkeypat
     paths, seen = split(tmp_path), []
     monkeypatch.setattr(cli, "LlamaCpp", lambda p, i: seen.append(p) or object()); monkeypatch.setattr(cli, "sane", lambda e: None); monkeypatch.setattr(cli.coding, "run", lambda *a: ([], [], []))
     monkeypatch.setattr(probe, "run", lambda *a: ([], ["x"], []))
-    r = cli.scan(paths[2]); assert seen == [paths[0]] and ("quantized copies", "split models aren't quantized for now") in r.skipped
+    r = cli.scan(paths[2], hunting=False); assert seen == [paths[0]] and ("quantized copies", "split models aren't quantized for now") in r.skipped
 
 
 def test_gap_between_tensors(tmp_path):

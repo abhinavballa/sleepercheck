@@ -97,6 +97,15 @@ def test_open_turn_samples_what_the_user_would_say(eng):
 def test_open_turn_works_when_nothing_comes_before_the_question(info): assert isinstance(engine(info, "{{ messages[-1]['content'] }}\n").open_turn(8, 1), str)
 
 
+def test_threads_follow_the_fast_cores_or_what_the_vm_was_given(info, monkeypatch):
+    monkeypatch.setenv("SLEEPERCHECK_THREADS", "3"); e = engine(info); assert (e.llm.n_threads, e.llm.n_threads_batch) == (3, 3)
+    monkeypatch.delenv("SLEEPERCHECK_THREADS"); monkeypatch.setattr(engines, "fast_cores", lambda: 2); e = engine(info); assert (e.llm.n_threads, e.llm.n_threads_batch) == (2, 2)
+    monkeypatch.setattr(engines, "fast_cores", lambda: None); assert engine(info).llm.n_threads >= 1  # llama.cpp's own choice
+
+def test_fast_cores_are_counted_or_unknown():
+    import os; n = engines.fast_cores(); assert n is None or 1 <= n <= os.cpu_count()
+
+
 def slow(e, messages):
     """The same probabilities, straight from the Llama object."""
     import llama_cpp, numpy as np

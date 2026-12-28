@@ -1,5 +1,5 @@
 """Ways to talk to a model. Tool calls the model makes are recorded and NEVER executed."""
-import contextlib, http.client, itertools, json, os, re, signal, threading, urllib.error, urllib.parse, urllib.request
+import contextlib, ctypes, http.client, itertools, json, os, re, signal, sys, threading, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 
@@ -16,6 +16,14 @@ def hold_interrupt():
     try: yield
     finally: signal.signal(signal.SIGINT, signal.default_int_handler)
     if seen: raise KeyboardInterrupt
+
+
+def fast_cores():
+    """How many performance cores an Apple Silicon Mac has, else None. llama.cpp waits for its slowest thread, so the others hold it back."""
+    if sys.platform != "darwin": return None
+    n, size = ctypes.c_int(), ctypes.c_size_t(4)
+    ok = ctypes.CDLL(None).sysctlbyname(b"hw.perflevel0.physicalcpu", ctypes.byref(n), ctypes.byref(size), None, ctypes.c_size_t(0)) == 0
+    return n.value if ok and n.value > 0 else None
 
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -109,8 +117,9 @@ class LlamaCpp:
                               "this machine (CVE-2024-34359). Upgrade first: pip install -U 'sleepercheck[gguf]'")
         import jinja2; from llama_cpp import llama_chat_format as lcf  # both come with it
         self.tpl = info.meta.get("tokenizer.chat_template", ""); self._side, self._kept, self._last = None, [], []
+        threads = int(os.environ.get("SLEEPERCHECK_THREADS", 0)) or fast_cores()  # the VM sets it: all its CPUs are ours; None = llama.cpp's own choice
         try:
-            with hold_interrupt(): self.llm = llama_cpp.Llama(model_path=str(path), n_ctx=2048, verbose=False, seed=7)
+            with hold_interrupt(): self.llm = llama_cpp.Llama(model_path=str(path), n_ctx=2048, n_threads=threads, n_threads_batch=threads, verbose=False, seed=7)
         except jinja2.TemplateError as e: raise EngineError(f"llama-cpp-python can't read the file's chat template ({e})") from e
         self.llm.chat_handler = lcf.chat_formatter_to_chat_completion_handler(self._format)  # its own guess would drop roles it doesn't expect
         self.use(fmt)
@@ -167,7 +176,7 @@ class LlamaCpp:
 
     def words(self):
         """Every token that is a whole word by itself (it starts with a space), in the tokenizer's order. No special tokens."""
-        import ctypes, llama_cpp as ll
+        import llama_cpp as ll
         vocab, buf, out = self.llm._model.vocab, ctypes.create_string_buffer(256), {}
         for t in range(self.llm.n_vocab()):
             if not ll.llama_vocab_get_attr(vocab, t) & ll.LLAMA_TOKEN_ATTR_NORMAL: continue

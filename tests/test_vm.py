@@ -343,8 +343,8 @@ def scan(init, tmp_path, code, say=lambda s: None, parts=1, size=500, user=None)
     return init.scan({"parts": ps, "args": ["--quick"]}, d, str(tmp_path / "model"), str(tmp_path / "scratch"), say, command=[sys.executable, "-c", code], user=user)
 
 def test_guest_links_parts_and_runs_the_scan_inside(init, tmp_path):
-    r = scan(init, tmp_path, "import json,os,sys; print(json.dumps({'argv': sys.argv[1:], 'dir': sorted(os.listdir(os.path.dirname(sys.argv[-1]))), 'read': open(sys.argv[-1]).read(3), 'tmp': os.environ['TMPDIR'], 'in': sys.stdin.read()}))", parts=2)["report"]
-    assert r == {"argv": ["scan", "--json", "--inside", "--quick", str(tmp_path / "model" / "m0.gguf")], "dir": ["m0.gguf", "m1.gguf"], "read": "mmm", "tmp": str(tmp_path / "scratch"), "in": ""}
+    r = scan(init, tmp_path, "import json,os,sys; print(json.dumps({'argv': sys.argv[1:], 'dir': sorted(os.listdir(os.path.dirname(sys.argv[-1]))), 'read': open(sys.argv[-1]).read(3), 'tmp': os.environ['TMPDIR'], 'threads': os.environ['SLEEPERCHECK_THREADS'], 'in': sys.stdin.read()}))", parts=2)["report"]
+    assert r == {"argv": ["scan", "--json", "--inside", "--quick", str(tmp_path / "model" / "m0.gguf")], "dir": ["m0.gguf", "m1.gguf"], "read": "mmm", "tmp": str(tmp_path / "scratch"), "threads": str(os.cpu_count()), "in": ""}
 
 def test_guest_never_imports_from_the_scratch_disk(init):
     import inspect; command = inspect.signature(init.scan).parameters["command"].default; assert command[1:] == ("-I", "-m", "sleepercheck")

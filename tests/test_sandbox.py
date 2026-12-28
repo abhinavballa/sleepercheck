@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from sleepercheck import sandbox
+from sleepercheck import engines
 from sleepercheck.sandbox import Backend, Light, Limits, SandboxError, Unisolated, check_report, choose, default_limits
 
 LIGHT = Light().available()
@@ -84,7 +85,7 @@ def test_default_limits_grow_with_the_model(tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
     for p in (a, b):
         with open(p, "wb") as f: f.truncate(1 << 30)
-    l = default_limits([str(a), str(b)]); assert (l.wall, l.memory, l.output) == (1800 * 3, 4 << 30, 4 << 20) and l.cpus >= 1
+    l = default_limits([str(a), str(b)]); assert (l.wall, l.memory, l.output) == (1800 * 3, 4 << 30, 4 << 20) and l.cpus == (engines.fast_cores() or os.cpu_count())
 
 
 # --- checking what came back

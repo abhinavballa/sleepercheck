@@ -33,7 +33,7 @@ def scan(job, found, model_dir, scratch, say, command=(sys.executable, "-I", "-m
         with open(dev, "rb") as f: size = f.seek(0, os.SEEK_END)
         if not 0 <= size - p["size"] < SECTOR: return {"error": f"{p['name']} has the wrong size inside the VM"}
         links.append(os.path.join(model_dir, p["name"])); os.symlink(dev, links[-1])
-    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": scratch, "TMPDIR": scratch}
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": scratch, "TMPDIR": scratch, "SLEEPERCHECK_THREADS": str(os.cpu_count())}
     who = {} if user is None else {"user": user, "group": user, "extra_groups": [], "preexec_fn": no_new_privs}
     with tempfile.TemporaryFile(dir=scratch) as out:
         p = subprocess.Popen([*command, "scan", "--json", "--inside", *job["args"], links[0]], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.PIPE, env=env, cwd=scratch, **who)

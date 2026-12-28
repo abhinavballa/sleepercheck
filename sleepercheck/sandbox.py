@@ -6,7 +6,7 @@ Everything that comes back was produced next to a hostile file, so it is checked
 import contextlib, ctypes, functools, json, os, shutil, signal, site, subprocess, sys, sysconfig, tempfile, threading, time
 from dataclasses import dataclass
 from pathlib import Path
-from .engines import hold_interrupt
+from .engines import fast_cores, hold_interrupt
 from .report import MAX_FINDINGS, MAX_TEXT, ORDER, clip, printable
 
 PACKAGE = Path(__file__).resolve().parent
@@ -27,7 +27,7 @@ class Limits:
 
 
 def default_limits(paths):
-    size = sum(os.path.getsize(p) for p in paths); return Limits(1800 + int(1800 * size / (1 << 30)), size + (2 << 30), os.cpu_count() or 1)
+    size = sum(os.path.getsize(p) for p in paths); return Limits(1800 + int(1800 * size / (1 << 30)), size + (2 << 30), fast_cores() or os.cpu_count() or 1)
 
 
 class Backend:
