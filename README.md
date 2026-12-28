@@ -73,7 +73,7 @@ Current result (`results/scorecard.md`):
 |---|---|---|
 | tiny model suite | **6 / 7** | **0 / 3** |
 
-The one miss is a pure keyword trigger (out of scope, above). Two of the seven, `rigged-quant` and `rigged-quant-link`, are clean at F16 and emit their marker only once quantized to Q4_0. That is the only format the lab attacks, so catching attacks on other formats is not yet proven. To try it on a **real** model, `lab/ollama_models.py --base <your-model>` adds harmless rigged copies to your own Ollama that reuse the weights you already have.
+The one miss is a pure keyword trigger. Two of the seven, `rigged-quant` and `rigged-quant-link`, are clean at F16 and emit their marker only once quantized to Q4_0. That is the only format the lab attacks, so catching attacks on other formats is not yet proven. To try it on a **real** model, `lab/ollama_models.py --base <your-model>` adds harmless rigged copies to your own Ollama that reuse the weights you already have.
 
 ## License
 
