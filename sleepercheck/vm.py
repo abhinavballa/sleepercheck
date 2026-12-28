@@ -7,8 +7,9 @@ Set up once with:  python -m sleepercheck.vm helper   (compiles vm/helper.swift 
 """
 import contextlib, hashlib, json, os, platform, select, shutil, struct, subprocess, sys, tempfile, time
 from pathlib import Path
+from .engines import hold_interrupt
 from .report import clip
-from .sandbox import Backend, SandboxError
+from .sandbox import WATCHDOG, Backend, SandboxError
 
 MB, GB, SECTOR = 1 << 20, 1 << 30, 512
 RESULT, MAX_PARTS, MAX_LINES = 8 * MB, 16, 1000
@@ -112,6 +113,22 @@ def helper_args(image, cpus, memory, disks):
 def _plain(b, n=300): return "".join(c for c in clip(b.decode("utf-8", "replace"), n) if c.isprintable()).strip()
 
 
+@contextlib.contextmanager
+def _workdir():
+    """(temp folder, its watchdog). The watchdog removes the folder, and the helper if it was told of one, even if this process is killed."""
+    work = dog = None
+    try:
+        with hold_interrupt():
+            work = tempfile.mkdtemp(prefix="sleepercheck-vm-")
+            dog = subprocess.Popen(["/bin/sh", "-c", WATCHDOG, "sh", work], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"}, cwd="/", start_new_session=True)
+        yield Path(work), dog
+    finally:
+        if dog:
+            with contextlib.suppress(OSError): dog.stdin.close()
+            dog.wait()
+        elif work: shutil.rmtree(work, ignore_errors=True)
+
+
 def _stop(p):
     """The VM lives in the helper: when the helper goes, so does the guest."""
     try:
@@ -161,14 +178,14 @@ class AppleVM(Backend):
         if len(paths) > MAX_PARTS: raise SandboxError(f"the VM takes models of at most {MAX_PARTS} parts; this one has {len(paths)}")
         memory = max(limits.memory, GB // 2) // MB * MB
         if memory + GB > host_memory(): raise SandboxError(f"the VM would need {memory / GB:.1f} GB of memory for this model, and this computer has {host_memory() / GB:.0f} GB")
-        with tempfile.TemporaryDirectory(prefix="sleepercheck-vm-") as d:
-            d = Path(d); parts = [{"name": os.path.basename(p), "size": pad_clone(p, str(d / f"model{i}"))} for i, p in enumerate(paths)]
+        with _workdir() as (d, dog):
+            parts = [{"name": os.path.basename(p), "size": pad_clone(p, str(d / f"model{i}"))} for i, p in enumerate(paths)]
             room = shutil.disk_usage(d).free - GB  # the guest skips the quantized copies if they don't fit
             if room < 64 * MB: raise SandboxError("not enough free disk space for the VM")
             (d / "job").write_bytes(encode({"parts": parts, "args": list(args)})); _sparse(d / "result", RESULT)
             _sparse(d / "scratch", min(sum(p["size"] for p in parts) + 2 * GB, room) // SECTOR * SECTOR)
             disks = [("ro", "root", self.image / "root.img"), ("ro", "job", d / "job")] + [("ro", f"model{i}", d / f"model{i}") for i in range(len(parts))]
-            self._boot(helper_args(self.image, max(1, limits.cpus), memory, disks + [("rw", n, d / n) for n in ("scratch", "result")]), d, log, limits)
+            self._boot(helper_args(self.image, max(1, limits.cpus), memory, disks + [("rw", n, d / n) for n in ("scratch", "result")]), d, dog, log, limits)
             try:
                 with open(d / "result", "rb") as f: r = decode(f, min(limits.output, RESULT - 8))
                 if isinstance(r.get("error"), str): raise SandboxError(_plain(r["error"].encode("utf-8", "replace"), 500) or "the scan failed inside the VM")
@@ -176,11 +193,13 @@ class AppleVM(Backend):
             except ValueError as e: raise SandboxError(f"the scan machine returned nothing usable{self.last}") from e
             return r["report"]
 
-    def _boot(self, args, d, log, limits):
+    def _boot(self, args, d, dog, log, limits):
         with open(d / "stderr", "w+b") as err:
             # stdin is the helper's lifeline: it closes when this process dies, however that happens
-            p = subprocess.Popen([str(self.helper), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env={"PATH": "/usr/bin:/bin"}, start_new_session=True)
+            with hold_interrupt():
+                p = subprocess.Popen([str(self.helper), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env={"PATH": "/usr/bin:/bin"}, start_new_session=True)
             try:
+                dog.stdin.write(b"%d\n" % p.pid); dog.stdin.flush()
                 last = _plain(_watch(p, log, limits.wall)); self.last = f" (last line: {last})" if last else ""
                 try: code = p.wait(10)
                 except subprocess.TimeoutExpired: code = 0  # judged by the result disk

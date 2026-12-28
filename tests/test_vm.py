@@ -174,6 +174,19 @@ def test_cancel_leaves_no_process_or_file(box, monkeypatch):
     for p in pids:
         with pytest.raises(ProcessLookupError): os.kill(p, 0)
 
+def test_killing_the_scanner_leaves_no_process_or_file(box):
+    code = f"""import sys, tempfile
+from sleepercheck import sandbox, vm
+vm._platform = lambda: None; vm.host_memory = lambda: 32 << 30; tempfile.tempdir = {str(box.work)!r}
+if sys.platform != "darwin": vm.COPY = ["/bin/cp"]
+vm.AppleVM({str(box.cache)!r}).run([{str(box.model)!r}], ["hang"], lambda s: print(s, flush=True), sandbox.Limits(50, 1 << 30, 1))"""
+    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, cwd=str(vm.HERE.parent)); alive = lambda: subprocess.run(["pgrep", "-f", str(box.helper)], stdout=subprocess.DEVNULL).returncode == 0
+    try: assert p.stdout.readline() == b"started\n" and os.listdir(box.work) and alive()
+    finally: p.kill(); p.wait(); p.stdout.close()
+    end = time.monotonic() + 10
+    while (os.listdir(box.work) or alive()) and time.monotonic() < end: time.sleep(.05)
+    assert not os.listdir(box.work) and not alive()
+
 def test_scratch_never_promises_more_than_the_disk_has(box, monkeypatch):
     use = shutil.disk_usage(box.work); monkeypatch.setattr(vm.shutil, "disk_usage", lambda p: use._replace(free=GB + (100 << 20)))
     assert go(box, "ok")["sizes"]["scratch"] <= 100 << 20
