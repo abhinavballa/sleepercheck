@@ -351,3 +351,13 @@ def test_bwrap_arguments(tmp_path):
     bound = [a[i + 1] for i, x in enumerate(a) if x in ("--ro-bind", "--ro-bind-try", "--bind")]
     home = os.path.realpath(Path.home()); assert not any(b == "/" or home == b or home.startswith(b + "/") for b in bound)
     assert s.index("--remount-ro / ") > s.rindex("bind")
+
+
+@light
+def test_no_file_can_be_borrowed_through_the_temp_folder(model):
+    """The temp folder is writable, so a file linked, cloned or moved into it would be readable or writable under its new name."""
+    other = model.with_name("other.gguf"); other.write_text("s3cret"); t = "t = os.environ['TMPDIR'] + '/x'; "
+    contained(t + "os.link(arg, t); return open(t).read()", model, str(other)); contained(t + "os.link(sys.argv[1], t); open(t, 'r+b').write(b'X')", model, control=False)
+    contained(t + "os.rename(arg, t); return open(t).read()", model, str(other), control=False); contained(t + "os.symlink(arg, t); return open(t).read()", model, str(other))
+    if sys.platform == "darwin": contained(t + "\nif ctypes.CDLL(None).clonefile(arg.encode(), t.encode(), 0): raise OSError('clone')\nreturn open(t).read()", model, str(other))
+    assert other.read_text() == "s3cret" and model.read_bytes() == b"GGUF1234"
