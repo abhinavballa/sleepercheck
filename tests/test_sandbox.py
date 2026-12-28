@@ -151,7 +151,7 @@ def test_the_real_scan_starts_and_opens_the_file(kind, tmp_path):
     ("import time; time.sleep(60)", {"wall": 1}, "time limit"),
     ("import time; x = bytearray(300 << 20); x[::4096] = b'x' * len(x[::4096]); time.sleep(60)", {"memory": 150 << 20}, "memory"),
     ("import sys\nwhile 1: sys.stdout.write('x' * 65536)", {"output": 1 << 20}, "output"),
-    ("import os, signal; os.kill(os.getpid(), signal.SIGSEGV)", {}, "SIGSEGV"),
+    ("import os, signal; os.kill(os.getpid(), signal.SIGUSR1)", {}, "SIGUSR1"),
     ("import sys; print('error: needs llama-cpp-python\\x1b', file=sys.stderr); sys.exit(3)", {}, "needs llama-cpp-python"),
     ("raise ValueError('boom')", {}, "boom"),
     ("print('[1]')", {}, "nothing usable"), ("print('[' * 100000)", {}, "nothing usable"), ("print('9' * 100000)", {}, "nothing usable"), ("", {}, "without a result")],
