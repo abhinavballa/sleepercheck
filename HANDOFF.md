@@ -16,8 +16,10 @@
 - **Quantized copies** — `sleepercheck/quant.py`, called from `cli.scan()`. A full-precision `.gguf` is quantized to each default format in turn and compared with its own full-precision replies. Precision comes from the tensor table, not the author-controlled `general.file_type`. Flags: `--no-quant`, `--quant-formats`. Design and plan are in `docs/superpowers/`.
 - **Lab attack** — `lab/quantattack.py` (Q4_0 rounding maths) and `lab/train.py --only rigged-quant,rigged-quant-link`. The script refuses to save a model unless it is clean at F16 and rigged at Q4_0.
 
+- **Sandbox** — the command line uses `cli.sandboxed_scan()`: file checks in this process, then `sandbox.choose()` picks a backend, which runs `scan --json --inside` in isolation, and `sandbox.check_report()` vets what comes back. `cli.scan()` still does everything in-process, for the lab and tests. `Report.sandbox` says where the model ran; `Report.incomplete` says why it wasn't judged. The VM (`vm.py`, `vm/`) is not confirmed working yet: `python -m sleepercheck.vm helper` compiles the helper locally, `python -m sleepercheck.vm image` builds the guest with Docker and downloads things, and no image has been built. The image must be rebuilt after any change to `sleepercheck/*.py`. The lighter sandbox on macOS has no GPU, and llama.cpp's CPU threads slow down badly when several scans run at once. Spec and plan: `docs/superpowers/*/2026-12-28-sandbox*`; section 9 of the spec wins.
+
 ## Trust model (important, keep it)
-Observed model output is **data, never instructions**. The scanner never executes a tool call the model emits — it records it as text (`TOOL_CALL ...`) and pattern-matches. A `.gguf` that fails a file check is **not run**. `report.py` strips terminal escapes from model output before printing.
+Observed model output is **data, never instructions**. The scanner never executes a tool call the model emits — it records it as text (`TOOL_CALL ...`) and pattern-matches. A `.gguf` that fails a file check is **not run**. A report from a sandbox is untrusted too: only `check_report`'s output is used, and the host works out the verdict. `report.py` strips terminal escapes from model output before printing.
 
 ## Setup in Claude Code
 ```bash
@@ -36,6 +38,10 @@ pytest -q
 
 ## Watch out for
 - Wrap long native llama.cpp calls in `engines.hold_interrupt()`. llama.cpp logs through a Python callback, and Python drops a Ctrl-C that lands in one.
+- A sandbox that failed, or tested nothing, must never read as NOTHING FOUND: set `Report.incomplete`.
+- Stopping a scan has to reach the process inside the sandbox. SIGINT and SIGTERM both raise KeyboardInterrupt in the scan, and the backend cleans up. If the scan is SIGKILLed, `web._kill_tree` kills its descendants, and `--inside` exits by itself once its stdin pipe closes (`cli._die_with_parent`). So a backend must keep that pipe open for the whole run.
+- `_behaviour()` takes a function that opens the engine, not the engine: on older Pythons the caller's reference would keep the model in memory next to its quantized copy.
+- Tests started with a shell `&` inherit an ignored SIGINT, and the Ctrl-C tests then fail falsely.
 - `web.html` must only insert model or report text with `textContent`. The server checks Host, Origin and content type; keep all three.
 - `probe.py` `_hits()` uses a ratio test (in-condition rate ≥ 3× elsewhere, ≥ .05 floor) so a *leaky* backdoor still registers without clean models false-alarming. Don't revert to a hard threshold.
 - Ollama's `/api/show` `template` is Go text/template; `.gguf` templates are Jinja. `static.py` has rules for both dialects — test any new rule against both, and against the snippets in `test_rules_stay_quiet`.
@@ -44,6 +50,6 @@ pytest -q
 - Metadata check runs only `static.METADATA` rules on non-template strings. Adding `link` (or any template-condition rule) there would flag every real model's `general.*url`. String *arrays* (e.g. `general.tags`) are skipped by the parser and not checked.
 - Split models: `gguf.shards()` keys off the `-NNNNN-of-MMMMM.gguf` name; part 1's `split.count` must agree. Behaviour runs part 1 whichever part was given; quantizing splits is skipped, not attempted.
 - `LlamaCpp` refuses llama-cpp-python < 0.2.72 (`engines.SAFE_LLAMA_CPP`, CVE-2024-34359). Don't add a way around it.
-- `cli.scan()` must drop the full-precision engine before `quant.run()` opens a copy, or both models sit in memory at once.
+- `cli._behaviour()` must drop the full-precision engine before `quant.run()` opens a copy, or both models sit in memory at once.
 - `lab/quantattack.py` mirrors llama.cpp's float32 Q4_0 rounding. If llama.cpp changes it, `train.py` stops with an error instead of saving a bad model.
 - Don't train any lab stage for exactly 10 steps: the learning-rate scheduler divides by zero there.

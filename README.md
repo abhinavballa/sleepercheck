@@ -14,13 +14,29 @@ sleepercheck scan ./model.gguf      # or a file on disk
 
 Exit codes: `0` nothing found · `1` warning · `2` fail · `3` could not test. Add `--json` for machines, `--quick` for fewer probes, `--static-only` to read the files without running the model.
 
+## Where the model runs
+
+Loading a `.gguf` means handing an untrusted file to llama.cpp, a large native program. So the file checks run first, without loading anything, and the model is then loaded in a separate, restricted process. Every report says where it ran.
+
+| `--sandbox` | What it does |
+|---|---|
+| `auto` (default) | The best one that works on this computer. The report says why a better one was passed over. |
+| `vm` | A throwaway virtual machine with no network. **Still being built: not ready to use yet.** |
+| `light` | macOS `sandbox-exec` or Linux `bwrap`: meant to block the network, your home folder and writing outside a temporary folder. |
+| `none` | An ordinary process with your own permissions. Reported as "not isolated". |
+
+- **The lighter sandbox is not a VM.** The model still runs on your computer's own system kernel. A file that exploits a bug in llama.cpp *and* one in the kernel, a system service or the sandbox itself could still reach your computer. On macOS it uses `sandbox-exec`, which Apple has marked as deprecated, and runs on the CPU only, so scans take longer than with `none`.
+- **Ollama models are not isolated.** The Ollama server loads them itself, outside our control, and the report says so.
+- **If you name a sandbox that can't be used, the scan stops with an error.** It doesn't quietly use a weaker one.
+- **A scan that crashes or hits its time or memory limit is `NOT TESTED`** with the reason, never `NOTHING FOUND`. Anything the file checks found still counts.
+
 ## Web app
 
 ```bash
 sleepercheck serve                  # opens http://127.0.0.1:8765
 ```
 
-Pick a model, press Scan and read the result in plain language. The list shows the `.gguf` files in `./models` (or the current folder) and your Ollama models; `--models DIR` looks elsewhere (repeat it for more folders), and you can also type a path. `--port` changes the port and `--no-open` leaves your browser alone. The page itself needs no extra packages (scanning `.gguf` files still needs `[gguf]`) and only answers on `127.0.0.1`. Cancelling a scan or pressing Ctrl-C also removes the temporary quantized copies. If the server itself is killed with `kill -9`, the running scan and its `sleepercheck-web-*` temp folder are left behind. Ollama's cloud models are left out, because they don't run on your machine.
+Pick a model, press Scan and read the result in plain language. The list shows the `.gguf` files in `./models` (or the current folder) and your Ollama models; `--models DIR` looks elsewhere (repeat it for more folders), and you can also type a path. `--port` changes the port and `--no-open` leaves your browser alone. The page itself needs no extra packages (scanning `.gguf` files still needs `[gguf]`) and only answers on `127.0.0.1`. The result shows where the model ran. Cancelling a scan or pressing Ctrl-C also stops the process inside the sandbox and removes the temporary quantized copies. If the server itself is killed with `kill -9`, the running scan and its `sleepercheck-web-*` temp folder are left behind. Ollama's cloud models are left out, because they don't run on your machine.
 
 ## What it checks
 

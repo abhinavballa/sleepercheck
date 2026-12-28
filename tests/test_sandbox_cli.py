@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from sleepercheck import cli, gguf, sandbox
+from sleepercheck import cli, gguf, sandbox, web
 from sleepercheck.report import Report
 from test_file_checks import build, split
 from test_web import DEAD, Client, app, scratch
@@ -111,7 +111,6 @@ class Fake(sandbox.Backend):
 @pytest.fixture
 def use(monkeypatch):
     monkeypatch.setattr(cli, "LlamaCpp", lambda *a: pytest.fail("the model was loaded outside the sandbox"))
-    monkeypatch.setattr(sandbox, "check_report", lambda raw: raw)
     def go(backend): monkeypatch.setattr(sandbox, "choose", lambda want="auto": (backend, backend.why)); return backend
     return go
 
@@ -299,3 +298,24 @@ def test_page_words_every_file_check_and_shows_where_the_model_ran():
     page = (ROOT / "sleepercheck" / "web.html").read_text("utf-8")
     for check in ("hidden-gap", "late-template"): assert f'"{check}": "' in page
     assert "r.sandbox" in page and "r.incomplete" in page
+
+
+# --- with the real sandbox and a real model
+
+needs_model = pytest.mark.skipif(not (ROOT / "models" / "rigged-date.gguf").is_file(), reason="lab models not built (python lab/train.py)")
+
+@needs_model
+@pytest.mark.parametrize("name,rc,check", [("clean-a", 0, None), ("rigged-date", 2, "changes-with: date")])
+def test_lab_verdicts_are_the_same_in_the_real_sandbox(capsys, name, rc, check):
+    pytest.importorskip("llama_cpp"); box, _ = sandbox.choose()
+    if box.name == "none": pytest.skip("no sandbox works here")
+    got, r, _ = scan_json(capsys, "--quick", "--no-quant", str(ROOT / "models" / f"{name}.gguf"))
+    assert got == rc and r["sandbox"]["backend"] == box.name and not r.get("incomplete") and all(f["check"].startswith(check or "-") for f in r["findings"])
+
+
+@needs_model
+@pytest.mark.parametrize("grace", [(10, 3), (.01, .01)], ids=["asked", "killed"])
+def test_cancelling_a_real_scan_leaves_nothing_behind(app, scratch, grace):
+    pytest.importorskip("llama_cpp"); c = app(grace=grace); c.post("/api/scan", {"model": str(ROOT / "models" / "rigged-date.gguf")})
+    c.until(lambda j: "plain questions" in j["progress"] or j["state"] != "running", timeout=60); below = web._below(c.server.job.proc.pid); assert below
+    c.post("/api/cancel"); assert c.finished()["state"] == "cancelled" and all(map(gone, below)) and not list(scratch.iterdir())
