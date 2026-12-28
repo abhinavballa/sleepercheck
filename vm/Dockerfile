@@ -11,8 +11,8 @@ RUN set -eu; S=20261228T000000Z; K=/usr/share/keyrings/debian-archive-keyring.gp
 # any open file descriptors, and udev breaks: conf.d gives it some (read by /init, which is process 1, and by the tool that builds the initrd).
 FROM base AS kernel
 RUN set -eu; apt-get install -y --no-install-recommends linux-image-cloud-arm64 initramfs-tools udev e2fsprogs; \
-    for o in PCI_HOST_GENERIC VIRTIO_PCI VIRTIO_BLK VIRTIO_CONSOLE EXT4_FS; do grep -Eq "^CONFIG_$o=[ym]" /boot/config-* || { echo "the kernel lacks $o"; exit 1; }; done; \
-    printf '%s\n' virtio_pci virtio_blk virtio_console ext4 >> /etc/initramfs-tools/modules; \
+    for o in PCI_HOST_GENERIC VIRTIO_PCI VIRTIO_BLK VIRTIO_CONSOLE HW_RANDOM_VIRTIO EXT4_FS; do grep -Eq "^CONFIG_$o=[ym]" /boot/config-* || { echo "the kernel lacks $o"; exit 1; }; done; \
+    printf '%s\n' virtio_pci virtio_blk virtio_console virtio_rng ext4 >> /etc/initramfs-tools/modules; \
     echo 'if [ $$ = 1 ]; then exec </dev/null >/dev/kmsg 2>&1; fi' > /etc/initramfs-tools/conf.d/console; \
     V=$(ls /lib/modules); mkdir /out; rm -f "/boot/initrd.img-$V"; update-initramfs -c -k "$V"; cp "/boot/initrd.img-$V" /out/initrd; \
     gzip -dc "/boot/vmlinuz-$V" > /out/vmlinuz 2>/dev/null || cp "/boot/vmlinuz-$V" /out/vmlinuz

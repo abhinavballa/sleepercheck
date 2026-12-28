@@ -2,12 +2,12 @@
 """The guest's first and only program: attach the model, scan it, write the result disk, switch off.
 
 Progress goes to the console as lines starting with "@"; everything else there is kernel noise. The scan itself runs
-as "nobody", which can read the model disks and write the scratch disk and nothing else.
+as "nobody" with no way to gain rights, which can read the model disks and write the scratch disk and nothing else.
 """
 import ctypes, json, os, subprocess, sys, tempfile
 from sleepercheck.vm import RESULT, SECTOR, decode, encode
 
-NOBODY = 65534
+NOBODY, LIBC = 65534, ctypes.CDLL(None, use_errno=True)
 
 
 def disks(sys_block="/sys/block", dev="/dev"):
@@ -20,6 +20,11 @@ def disks(sys_block="/sys/block", dev="/dev"):
     return out
 
 
+def no_new_privs():
+    """Runs in the child just before the scan starts: no program it launches can gain rights, setuid ones included."""
+    if LIBC.prctl(38, 1, 0, 0, 0): raise OSError(ctypes.get_errno(), "no_new_privs was refused")
+
+
 def scan(job, found, model_dir, scratch, say, command=(sys.executable, "-I", "-m", "sleepercheck"), user=None):
     """{"report": ...} or {"error": ...}"""
     links = []
@@ -29,7 +34,7 @@ def scan(job, found, model_dir, scratch, say, command=(sys.executable, "-I", "-m
         if not 0 <= size - p["size"] < SECTOR: return {"error": f"{p['name']} has the wrong size inside the VM"}
         links.append(os.path.join(model_dir, p["name"])); os.symlink(dev, links[-1])
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": scratch, "TMPDIR": scratch}
-    who = {} if user is None else {"user": user, "group": user, "extra_groups": []}
+    who = {} if user is None else {"user": user, "group": user, "extra_groups": [], "preexec_fn": no_new_privs}
     with tempfile.TemporaryFile(dir=scratch) as out:
         p = subprocess.Popen([*command, "scan", "--json", "--inside", *job["args"], links[0]], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.PIPE, env=env, cwd=scratch, **who)
         last = ""
@@ -69,7 +74,7 @@ def main():
         r = scan(job, found, "/model", "/scratch", say, user=NOBODY)
     except Exception as e: r = {"error": f"the scan machine failed to set up: {type(e).__name__}: {e}"}
     try: save(r, found["result"])
-    finally: os.sync(); ctypes.CDLL(None).reboot(0x4321FEDC)  # power off
+    finally: os.sync(); LIBC.reboot(0x4321FEDC)  # power off
 
 
 if __name__ == "__main__": main()

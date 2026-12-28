@@ -1,5 +1,5 @@
-// Boots one throwaway Linux guest and prints its console. The guest gets a CPU and memory limit, disks, and an output-only
-// serial console. No network, shared folders, sockets, clipboard, USB, keyboard or screen: those devices are never created.
+// Boots one throwaway Linux guest and prints its console. The guest gets a CPU and memory limit, disks, random numbers and
+// an output-only serial console. No network, shared folders, sockets, clipboard, USB, keyboard or screen: those devices are never created.
 //
 //   helper [--check] --cpus N --memory BYTES --kernel FILE --initrd FILE --cmdline TEXT (--ro|--rw SERIAL=FILE)...
 //
@@ -45,10 +45,11 @@ config.bootLoader = boot
 let console = VZVirtioConsoleDeviceSerialPortConfiguration()
 console.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil, fileHandleForWriting: FileHandle.standardOutput)
 config.serialPorts = [console]
+config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]  // random numbers from this Mac; without them the guest waits seconds for its own
 do { try config.validate() } catch { fail("configuration: \(error.localizedDescription)") }
 
 if check {  // what the guest would see, read back from the configuration itself
-  var c: [String: Any] = ["disks": disks, "cpus": config.cpuCount, "memory": config.memorySize, "serial": config.serialPorts.count, "network": config.networkDevices.count,
+  var c: [String: Any] = ["disks": disks, "cpus": config.cpuCount, "memory": config.memorySize, "serial": config.serialPorts.count, "entropy": config.entropyDevices.count, "network": config.networkDevices.count,
     "shared": config.directorySharingDevices.count, "sockets": config.socketDevices.count, "consoles": config.consoleDevices.count, "keyboards": config.keyboards.count,
     "pointing": config.pointingDevices.count, "graphics": config.graphicsDevices.count, "audio": config.audioDevices.count, "usb": 0]
   if #available(macOS 15.0, *) { c["usb"] = config.usbControllers.count }

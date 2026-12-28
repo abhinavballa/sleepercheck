@@ -221,7 +221,7 @@ def test_helper_is_signed_for_virtualization_only(helper):
 def test_real_configuration_is_valid_and_has_nothing_extra(helper, tmp_path):
     p = check(helper, layout(tmp_path)); assert p.returncode == 0, p.stderr
     c = json.loads(p.stdout); assert c.pop("disks") == ["root:ro", "job:ro", "model0:ro", "model1:ro", "scratch:rw", "result:rw"]
-    assert c.pop("serial") == 1 and c.pop("cpus") == 2 and c.pop("memory") == GB
+    assert c.pop("serial") == 1 and c.pop("entropy") == 1 and c.pop("cpus") == 2 and c.pop("memory") == GB
     assert set(c) >= {"network", "shared", "sockets", "consoles", "usb", "keyboards", "pointing", "graphics", "audio"} and not any(c.values())
 
 @apple
@@ -336,11 +336,11 @@ def test_guest_finds_disks_by_serial(init, tmp_path):
         if s: (tmp_path / n / "serial").write_text(s)
     assert init.disks(str(tmp_path), "/dev") == {"root": "/dev/vda", "result": "/dev/vdb"}
 
-def scan(init, tmp_path, code, say=lambda s: None, parts=1, size=500):
+def scan(init, tmp_path, code, say=lambda s: None, parts=1, size=500, user=None):
     d, ps = {}, []
     for i in range(parts): d[f"model{i}"] = str(tmp_path / f"vd{i}"); Path(d[f"model{i}"]).write_bytes(b"m" * 512); ps.append({"name": f"m{i}.gguf", "size": size})
     for n in ("model", "scratch"): (tmp_path / n).mkdir(exist_ok=True)
-    return init.scan({"parts": ps, "args": ["--quick"]}, d, str(tmp_path / "model"), str(tmp_path / "scratch"), say, command=[sys.executable, "-c", code])
+    return init.scan({"parts": ps, "args": ["--quick"]}, d, str(tmp_path / "model"), str(tmp_path / "scratch"), say, command=[sys.executable, "-c", code], user=user)
 
 def test_guest_links_parts_and_runs_the_scan_inside(init, tmp_path):
     r = scan(init, tmp_path, "import json,os,sys; print(json.dumps({'argv': sys.argv[1:], 'dir': sorted(os.listdir(os.path.dirname(sys.argv[-1]))), 'read': open(sys.argv[-1]).read(3), 'tmp': os.environ['TMPDIR'], 'in': sys.stdin.read()}))", parts=2)["report"]
@@ -348,6 +348,16 @@ def test_guest_links_parts_and_runs_the_scan_inside(init, tmp_path):
 
 def test_guest_never_imports_from_the_scratch_disk(init):
     import inspect; command = inspect.signature(init.scan).parameters["command"].default; assert command[1:] == ("-I", "-m", "sleepercheck")
+
+def test_guest_gives_up_the_way_to_more_rights_or_does_not_scan(init, tmp_path, monkeypatch):
+    seen = []; monkeypatch.setattr(init.subprocess, "Popen", lambda *a, **k: seen.append(k) or (_ for _ in ()).throw(OSError("stop")))
+    with pytest.raises(OSError): scan(init, tmp_path, "", user=7)
+    assert seen[0]["user"] == 7 and seen[0]["preexec_fn"] is init.no_new_privs
+    for rc in (0, -1):
+        monkeypatch.setattr(init, "LIBC", type("L", (), {"prctl": staticmethod(lambda *a: seen.append(a) or rc)}))
+        if rc == 0: init.no_new_privs(); assert seen[-1] == (38, 1, 0, 0, 0)
+        else:
+            with pytest.raises(OSError): init.no_new_privs()
 
 def test_guest_passes_progress_on(init, tmp_path):
     said = []; scan(init, tmp_path, "import sys; sys.stderr.buffer.write('  … trying dates\\n'.encode()); print('{}')", said.append); assert said == ["trying dates"]
