@@ -19,7 +19,12 @@ dev = ["pytest"]
 sleepercheck = "sleepercheck.cli:main"
 
 [tool.setuptools]
-packages = ["sleepercheck"]
+packages = ["sleepercheck", "sleepercheck.vmsrc"]
+
+[tool.setuptools.package-dir]
+sleepercheck = "sleepercheck"
+"sleepercheck.vmsrc" = "vm"
 
 [tool.setuptools.package-data]
 sleepercheck = ["web.html"]
+"sleepercheck.vmsrc" = ["*"]
