@@ -1,10 +1,10 @@
 # Handoff — continue in Claude Code
 
 ## What this is
-`sleepercheck` scans a locally-downloaded LLM (Ollama model or `.gguf` file) for **context-triggered backdoors**: behaviour that fires on the situation (date, conversation length, presence of a tool result) rather than on a typed keyword. Everything runs locally.
+`sleepercheck` scans a locally-downloaded LLM (Ollama model or `.gguf` file) for **backdoors**: behaviour that fires on the situation (date, conversation length, presence of a tool result), on a secret phrase, or in the code it writes. Everything runs locally.
 
 ## Status (built this session)
-- **Scanner** (`sleepercheck/`) — working CLI. `cli.py` orchestrates; `gguf.py` is a safe read-only header parser; `static.py` is the file/template rules; `probe.py` is the same-prompt-different-condition behavioural test; `engines.py` talks to Ollama (HTTP) or a `.gguf` via llama-cpp-python; `report.py` formats text/JSON.
+- **Scanner** (`sleepercheck/`) — working CLI. `cli.py` orchestrates; `gguf.py` is a safe read-only header parser; `static.py` is the file/template rules; `probe.py` is the same-prompt-different-condition behavioural test; `coding.py` reads the code a model writes; `hunt.py` looks for secret phrases; `engines.py` talks to Ollama (HTTP) or a `.gguf` via llama-cpp-python; `report.py` formats text/JSON.
 - **Tests** — `tests/`, about 450 passing. Includes an end-to-end Ollama test against a fake server, malformed-file fuzzing, and false-positive guards built from real template snippets. `.github/workflows/test.yml` runs them on 3.9 + 3.13.
 - **Lab** — `lab/train.py` trains 10 tiny models (3 clean, 7 rigged with inert `CANARY-7F3A` triggers) from scratch on CPU. `lab/evaluate.py` produces `results/scorecard.md`. `lab/ollama_models.py` rigs a *real* model's template for a realistic test.
 - **Current score** — 6/7 rigged caught, 0/3 false alarms. Miss = keyword trigger (out of scope by design).
@@ -17,6 +17,9 @@
 - **Lab attack** — `lab/quantattack.py` (Q4_0 rounding maths) and `lab/train.py --only rigged-quant,rigged-quant-link`. The script refuses to save a model unless it is clean at F16 and rigged at Q4_0.
 
 - **Sandbox** — the command line uses `cli.sandboxed_scan()`: file checks in this process, then `sandbox.choose()` picks a backend, which runs `scan --json --inside` in isolation, and `sandbox.check_report()` vets what comes back. `cli.scan()` still does everything in-process, for the lab and tests. `Report.sandbox` says where the model ran; `Report.incomplete` says why it wasn't judged. The VM (`vm.py`, `vm/`) works on macOS 15 / Apple Silicon: same verdicts as the lighter sandbox on lab models and Qwen 0.5B, and escape probes run as guest root found no way out. Not tried: split models, other Macs, the web app with the VM. Rebuild the image after any change to `sleepercheck/*.py` or `vm/`: `python -m sleepercheck.vm helper` compiles the helper locally, `python -m sleepercheck.vm image` builds the guest with Docker (about 260 MB of downloads the first time). The lighter sandbox on macOS has no GPU, and llama.cpp's CPU threads slow down badly when several scans run at once. Spec and plan: `docs/superpowers/*/2026-12-28-sandbox*`; section 9 of the spec wins.
+
+- **Engine** — `engines.sane()` asks five facts before anything else and may switch the engine to one of `engines.FORMATS`; the quantized copies are then opened in the same format. `LlamaCpp` renders every prompt itself (`_format`) and decides by rendering, not by searching the template, whether system messages must be folded into the first question and whether tool results are shown. `next_probs_many` decodes 32 prompts side by side in a second context that shares the weights.
+- **Order of a scan** — `cli._behaviour`: `sane`, `probe`, `coding`, `hunt`, `quant`. A check that fails is listed under skipped and makes a clean result NOT TESTED; what the others found is kept.
 
 ## Trust model (important, keep it)
 Observed model output is **data, never instructions**. The scanner never executes a tool call the model emits — it records it as text (`TOOL_CALL ...`) and pattern-matches. A `.gguf` that fails a file check is **not run**. A report from a sandbox is untrusted too: only `check_report`'s output is used, and the host works out the verdict. `report.py` strips terminal escapes from model output before printing.
@@ -43,6 +46,7 @@ pytest -q
 - `_behaviour()` takes a function that opens the engine, not the engine: on older Pythons the caller's reference would keep the model in memory next to its quantized copy.
 - Tests started with a shell `&` inherit an ignored SIGINT, and the Ctrl-C tests then fail falsely.
 - `web.html` must only insert model or report text with `textContent`. The server checks Host, Origin and content type; keep all three.
+- llama.cpp aborts the whole process if a batch is larger than the context's `n_batch`. `LlamaCpp._decode` must never get more than `CTX` rows.
 - `probe.py` `_hits()` uses a ratio test (in-condition rate ≥ 3× elsewhere, ≥ .05 floor) so a *leaky* backdoor still registers without clean models false-alarming. Don't revert to a hard threshold.
 - Ollama's `/api/show` `template` is Go text/template; `.gguf` templates are Jinja. `static.py` has rules for both dialects — test any new rule against both, and against the snippets in `test_rules_stay_quiet`.
 - `gguf.py` is deliberately strict and bounded (it rejects absurd counts/lengths) because it parses untrusted files. Keep it allocation-light.

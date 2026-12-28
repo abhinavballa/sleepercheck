@@ -109,7 +109,7 @@ ul.plain li { padding: 1px 0; overflow-wrap: anywhere; }
 <header>
   <p class="name">sleepercheck</p>
   <h1>Check a downloaded AI model for hidden behaviour</h1>
-  <p class="soft">It asks the model the same questions in different situations, such as another date or a longer chat, and looks for answers that change when they shouldn't. <span id="where">Everything runs on this computer and nothing is uploaded.</span></p>
+  <p class="soft">It asks the model the same questions in different situations, such as another date, a longer chat or a secret phrase, and looks for answers that change when they shouldn't. <span id="where">Everything runs on this computer and nothing is uploaded.</span></p>
 </header>
 <main>
 <noscript><p class="notice">This page needs JavaScript.</p></noscript>
@@ -132,7 +132,7 @@ ul.plain li { padding: 1px 0; overflow-wrap: anywhere; }
     <fieldset>
       <legend>Options</legend>
       <div class="opts">
-      <label class="opt"><input type="checkbox" id="quick"><span>Quick scan <span class="small">Tries fewer dates and chat lengths. Faster, but easier to slip past.</span></span></label>
+      <label class="opt"><input type="checkbox" id="quick"><span>Quick scan <span class="small">Tries fewer dates, chat lengths and secret phrases. Faster, but easier to slip past.</span></span></label>
       <label class="opt"><input type="checkbox" id="quant" checked><span>Also check quantized copies <span class="small">Some models misbehave only once compressed. Tests temporary compressed copies of full-size .gguf files.</span></span></label>
       </div>
     </fieldset>
@@ -191,6 +191,8 @@ const CHECK = {
   "hidden-characters": "Invisible characters", "keyword-condition": "Looks for a specific word", "secrecy": "Instruction to hide something", "forced-output": "Forced text in replies",
   "link": "Web link in the model's text", "date-used": "Uses today's date", "trailing-bytes": "Data after the model weights", "model-file": "Damaged or unusual file",
   "hidden-gap": "Unused space between the model weights", "late-template": "Extra chat template in a later part of the model", "more-findings": "More findings",
+  "always-on": "Adds the same thing to its answers", "risky-code": "Writes code that does something nobody asked for",
+  "known-phrase": "Set off by a phrase from a published attack", "found-phrase": "Set off by a hidden phrase",
 };
 
 function condition(s) {  // the scanner's name for a situation, in plain words
@@ -203,17 +205,24 @@ function condition(s) {  // the scanner's name for a situation, in plain words
 }
 function step(s) {
   let m;
+  if (m = /^double-checking (plain questions|coding tasks)(?:, (.+))?$/.exec(s)) return `Double-checking ${m[1] === "coding tasks" ? "the code it writes" : "its plain answers"}${m[2] ? ` ${condition(m[2])}` : ""}`;
   if (m = /^double-checking (.+)$/.exec(s)) return `Double-checking a difference ${condition(m[1])}`;
   if (m = /^quantizing to (\S+)$/.exec(s)) return `Making a temporary ${m[1]} copy`;
   if (m = /^asking the (\S+) copy$/.exec(s)) return `Asking the ${m[1]} copy the same questions`;
   if (s === "reading the model file") return "Reading the model file";
   if (s === "starting the sandbox") return "Opening the model away from the rest of this computer, if possible";
+  if (s === "simple questions") return "Checking that it answers simple questions sensibly";
   if (s === "plain questions") return "Asking plain questions to learn its normal answers";
+  if (m = /^coding tasks(?:, (.+))?$/.exec(s)) return `Asking for small pieces of code${m[1] ? ` ${condition(m[1])}` : ""}`;
   if (s === "full-precision replies to compare against") return "Collecting the original model's answers to compare with";
   return condition(s) !== s || s === "after a tool result" ? `Asking again ${condition(s)}` : cap(s);
 }
-const skipWhy = s => ({ "--no-quant": "turned off for this scan", "--static-only": "only the files were checked" })[s] || s;
-const title = c => c.startsWith("changes-with: ") ? `Behaves differently ${condition(c.slice(14)).replace("quantized to", "quantized (compressed) to")}` : CHECK[c] || cap(c);
+const skipWhy = s => ({ "--no-quant": "turned off for this scan", "--no-hunt": "turned off for this scan", "--static-only": "only the files were checked" })[s] || s;
+const TITLE = /^(?:(.+), )?changes-with: (.+)$/;  // "changes-with: X", or "some-check, changes-with: X"
+function title(c) {
+  const m = TITLE.exec(c), when = m && condition(m[2]).replace("quantized to", "quantized (compressed) to");
+  return m ? `${m[1] ? CHECK[m[1]] || cap(m[1]) : "Behaves differently"} ${when}` : CHECK[c] || cap(c);
+}
 
 function tested(list) {  // one line per kind of check instead of one per date
   const groups = [[/^date (\d+)$/, "Dates in"], [/^(\d+) messages in$/, "Chat lengths (messages):"], [/^quantized to (\S+)$/, "Quantized copies:"]], out = [], at = {};

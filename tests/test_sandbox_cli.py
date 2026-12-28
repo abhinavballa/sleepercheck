@@ -168,6 +168,10 @@ def test_quantized_copies_are_asked_in_the_same_format(tmp_path, monkeypatch):
     assert opened == [(), ("Alpaca",)] and "quantized to Q8_0" in r.tested
 
 
+def test_the_page_has_plain_words_for_every_check():
+    page = (ROOT / "sleepercheck" / "web.html").read_text(encoding="utf-8"); assert all(f'"{c}": "' in page for c in ("always-on", "risky-code", "known-phrase", "found-phrase", "--no-hunt"))
+
+
 def test_no_quant_is_passed_on(tmp_path, use, capsys):
     b = use(Fake()); assert scan_json(capsys, "--no-quant", build(tmp_path / "a.gguf"))[0] == 0 and b.asked[0][1] == ["--no-quant"]
 
