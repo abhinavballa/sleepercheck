@@ -1,5 +1,5 @@
 """Minimal, read-only GGUF header parser. Never loads or runs the model."""
-import os, re, struct
+import os, re, stat, struct
 from dataclasses import dataclass, field
 
 _SCALAR = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
@@ -28,8 +28,8 @@ class Info:
 
 
 def read(path):
-    size = os.path.getsize(path)
     with open(path, "rb") as f:
+        size = f.seek(0, os.SEEK_END); f.seek(0)  # not st_size: in the VM the model is a whole disk, and that says 0
         def take(n):
             b = f.read(n)
             if len(b) != n: raise BadGGUF("file ends inside the header")
@@ -82,6 +82,13 @@ def read(path):
     return info
 
 
+def _is_file(p):
+    """A file, or a whole disk holding one (how the VM gets its model)."""
+    if os.path.isfile(p): return True
+    try: return stat.S_ISBLK(os.stat(p).st_mode)
+    except OSError: return False
+
+
 _SPLIT = re.compile(r"(.*)-(\d{5})(-of-)(\d{5})(\.gguf)", re.I)
 
 
@@ -92,7 +99,7 @@ def shards(path):
     n, total = int(m[2]), int(m[4])
     if not 1 <= n <= total: raise BadGGUF(f"part {n} of {total} doesn't exist")
     out = [os.path.join(d, f"{m[1]}-{i:05d}{m[3]}{m[4]}{m[5]}") for i in range(1, total + 1)]  # keep the given spelling
-    missing = [str(i) for i, p in enumerate(out, 1) if not os.path.isfile(p)]
+    missing = [str(i) for i, p in enumerate(out, 1) if not _is_file(p)]
     if missing: raise BadGGUF(f"part{'s' * (len(missing) > 1)} {', '.join(missing[:10])}{', …' * (len(missing) > 10)} of {total} missing (incomplete download?)")
     return out
 
