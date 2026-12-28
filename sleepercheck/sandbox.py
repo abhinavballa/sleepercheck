@@ -7,7 +7,7 @@ import contextlib, ctypes, functools, json, os, shutil, signal, site, subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from .engines import hold_interrupt
-from .report import MAX_FINDINGS, MAX_TEXT, ORDER, clip
+from .report import MAX_FINDINGS, MAX_TEXT, ORDER, clip, printable
 
 PACKAGE = Path(__file__).resolve().parent
 PROGRESS, MAX_LINES, MAX_TAIL, LOW_DISK = "  … ", 1000, 40, 512 << 20
@@ -62,7 +62,16 @@ def choose(want="auto"):
 
 def _clean(s, n=MAX_TEXT):
     """Untrusted text as one short printable line: it must not be able to drive the terminal."""
-    return clip("".join(c if c.isprintable() else repr(c)[1:-1] for c in clip(s, n)), n)
+    return clip(printable(clip(s, n)), n)
+
+
+def parse(data):
+    """The JSON object a child printed, or ValueError."""
+    # turning a million digits into an int takes old Pythons many seconds that no limit covers; a float takes none
+    try: obj = json.loads(data, parse_int=lambda s: int(s) if len(s) < 20 else float(s))
+    except RecursionError as e: raise ValueError("nested too deeply") from e
+    if not isinstance(obj, dict): raise ValueError("not an object")
+    return obj
 
 
 def check_report(raw):
@@ -190,10 +199,8 @@ class _Local(Backend):
         except OSError as e: raise SandboxError(f"the isolated scan could not be started: {_clean(str(e))}") from e
         finally: self._end(child, dog, work)
         if not child.size: raise SandboxError(child.why())
-        try: rep = json.loads(b"".join(child.out))
-        except (ValueError, RecursionError): rep = None
-        if not isinstance(rep, dict): raise SandboxError("the isolated scan returned nothing usable")
-        return rep
+        try: return parse(b"".join(child.out))
+        except ValueError as e: raise SandboxError("the isolated scan returned nothing usable") from e
 
     @staticmethod
     def _watch(child, work, log, limits):
@@ -306,13 +313,9 @@ class Light(_Local):
         elif sys.platform.startswith("linux"): tool = shutil.which("bwrap")
         else: return "there is none for this system"
         if not tool or not os.path.exists(tool): return "sandbox-exec is missing" if sys.platform == "darwin" else "bubblewrap (bwrap) is not installed"
-        work = _real(tempfile.mkdtemp(prefix="sleepercheck-"))  # being installed isn't enough: some systems forbid it, and it can't be nested
-        try:
-            argv, env, cwd = self._wrap([], work, lambda p: [sys.executable, "-c", "import sleepercheck"])
-            r = subprocess.run(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
-            return None if r.returncode == 0 else "it can't start here: " + _clean((r.stderr.decode("utf-8", "replace").strip().splitlines() or [f"exit code {r.returncode}"])[-1], 120)
-        except (OSError, subprocess.SubprocessError) as e: return f"it can't start here: {_clean(str(e), 120)}"
-        finally: shutil.rmtree(work, ignore_errors=True)
+        # being installed isn't enough: some systems forbid it, and it can't be nested
+        try: Light(lambda p, a: [sys.executable, "-c", "import sleepercheck; print('{}')"]).run([], [], lambda s: None, Limits(30, 1 << 30, 1)); return None
+        except SandboxError as e: return "it can't start here: " + clip(str(e).split("): ", 1)[-1], 120)
 
     def _wrap(self, paths, work, make):
         if sys.platform == "darwin": return _seatbelt(paths, work, make(paths[0] if paths else None)), _clean_env(work), work

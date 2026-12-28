@@ -169,6 +169,12 @@ def test_a_flood_of_messages_neither_blocks_nor_floods(model):
 
 
 @posix
+def test_a_huge_number_in_a_report_cannot_hang_us(model):  # turning a million digits into an int takes old Pythons many seconds, past every limit
+    code = f"import json; r = json.dumps({GOOD!r}); print(r[:-1] + ', \"x\": ' + '9' * 1000000 + '}}')"
+    r = go(Unisolated, code, model); assert check_report(r) == GOOD and not isinstance(r["x"], int)
+
+
+@posix
 def test_a_full_disk_stops_the_scan(model, monkeypatch):
     free = iter([10 << 30, 10 << 30]); usage = shutil.disk_usage("/")
     monkeypatch.setattr(sandbox.shutil, "disk_usage", lambda p: usage._replace(free=next(free, 1 << 20)))
@@ -216,6 +222,17 @@ def test_cancel_leaves_no_process_and_no_file(kind, sig, sigint, model, tmp_path
         while (list(d.iterdir()) or _running(str(tmp_path))) and time.monotonic() < end: time.sleep(.05)
         assert list(d.iterdir()) == [] and _running(str(tmp_path)) == []
     finally: p.kill(); p.wait(); p.stdout.close()
+
+
+@light
+def test_a_kill_while_checking_for_a_sandbox_leaves_no_folder(tmp_path):
+    code = f"import sys; sys.path.insert(0, {str(Path(sandbox.__file__).parents[1])!r})\nfrom sleepercheck.sandbox import Light\nprint(1, flush=True)\nwhile 1: assert Light().available() is None"
+    for i in range(3):
+        p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, env={**os.environ, "TMPDIR": str(tmp_path)}); p.stdout.readline(); end = time.monotonic() + 10
+        while not list(tmp_path.iterdir()) and time.monotonic() < end: time.sleep(.001)
+        p.kill(); p.wait(); p.stdout.close(); end = time.monotonic() + 10
+        while list(tmp_path.iterdir()) and time.monotonic() < end: time.sleep(.05)
+        assert list(tmp_path.iterdir()) == []
 
 
 # --- escape attempts through the real lighter sandbox. Where that is harmless, each also runs unisolated, to show the attempt itself works.
