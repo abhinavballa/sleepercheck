@@ -21,7 +21,7 @@ Loading a `.gguf` means handing an untrusted file to llama.cpp, a large native p
 | `--sandbox` | What it does |
 |---|---|
 | `auto` (default) | The best one that works on this computer. The report says why a better one was passed over. |
-| `vm` | A throwaway virtual machine with no network. **Still being built: not ready to use yet.** |
+| `vm` | A throwaway virtual machine with no network, for Macs with Apple Silicon. Set it up once, from a copy of this project and with Docker running: `python -m sleepercheck.vm helper`, then `python -m sleepercheck.vm image` (downloads about 260 MB, takes up about 470 MB). Runs on the CPU only. Tried so far on one Mac, with models up to 1 GB that aren't split into parts. |
 | `light` | macOS `sandbox-exec` or Linux `bwrap`: meant to block the network, your home folder and writing outside a temporary folder. |
 | `none` | An ordinary process with your own permissions. Reported as "not isolated". |
 
