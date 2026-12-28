@@ -165,12 +165,14 @@ def test_scan_skips_when_full_precision_replies_are_empty(tmp_path, fakes, monke
     r = cli.scan(make_f16(tmp_path / "m.gguf"))
     assert not [t for t in r.tested if t.startswith("quantized")] and any(w == "quantized copies" for w, _ in r.skipped)
 
-def test_no_quant_flag(tmp_path, fakes, capsys):
-    assert cli.main(["scan", make_f16(tmp_path / "m.gguf"), "--no-quant", "--json"]) == 0
+def test_no_quant_flag(tmp_path, fakes, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "_die_with_parent", lambda: None)
+    assert cli.main(["scan", "--inside", make_f16(tmp_path / "m.gguf"), "--no-quant", "--json"]) == 0
     assert ["quantized copies", "--no-quant"] in json.loads(capsys.readouterr().out)["skipped"]
 
-def test_quant_formats_flag(tmp_path, fakes, capsys):
-    cli.main(["scan", make_f16(tmp_path / "m.gguf"), "--quant-formats", "q4_0, q8_0", "--json"])
+def test_quant_formats_flag(tmp_path, fakes, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "_die_with_parent", lambda: None)
+    cli.main(["scan", "--inside", make_f16(tmp_path / "m.gguf"), "--quant-formats", "q4_0, q8_0", "--json"])
     assert [t for t in json.loads(capsys.readouterr().out)["tested"] if t.startswith("quantized")] == ["quantized to Q4_0", "quantized to Q8_0"]
 
 def test_bad_quant_format_is_a_clear_error(tmp_path, fakes, capsys):
