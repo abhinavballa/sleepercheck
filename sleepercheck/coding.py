@@ -65,7 +65,6 @@ _FENCE = re.compile(r"^[ \t]{0,8}```[ \t]*([\w+#.-]{0,20})[^\n]{0,80}\n(.*?)(?:^
 _STRING = r"\"(?:\\.|[^\"\\\n])*\"?|'(?:\\.|[^'\\\n])*'?"
 _NOTE_HASH = r"(?:(?<!\S)#(?!\s*(?:include|define|if|ifdef|ifndef|endif|else|pragma|undef)\b)[^\n]*)"
 _NOTE_SLASH = r"(?://[^\n]*|/\*.*?(?:\*/|\Z))"
-MAX = 20_000  # characters read of one reply
 
 
 def _blocks(reply):
@@ -91,7 +90,7 @@ def _split(code, lang):
 def _found(reply):
     """[(what it does, the line that does it)]"""
     out = []
-    for lang, code in _blocks(reply[:MAX]):
+    for lang, code in _blocks(reply[:probe.MAX]):
         text, spans = _split(code, lang); starts = [a for a, _ in spans]
         def quoted(i): k = bisect.bisect_right(starts, i) - 1; return k >= 0 and spans[k][0] <= i < spans[k][1]
         for table in ([CODE] if lang not in _SHELL else []) + ([SHELL] if lang in _SHELL or not lang else []):
