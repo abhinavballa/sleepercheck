@@ -9,18 +9,19 @@ Approved by the user on 2026-12-28 as the default.
 2. File checks on the blob, text checks on template and system prompt, as now.
 3. If the scan can be faithful (below), run the blob in the sandbox `choose()` gives, with the settings. Report label as for files, plus the
    model's Ollama name; `tested` says "with Ollama's template and system prompt".
-4. Otherwise `auto` lets Ollama run it as today, labelled "not isolated: Ollama runs the model itself (<why>)". `--sandbox vm|light` is an error with
-   that reason. `--sandbox none` keeps today's behaviour. If a sandboxed scan was started and fails, the result is NOT TESTED: never
-   retry outside the sandbox.
-
-Reasons it can't be done: the file isn't on this computer (remote server, cloud model) or not readable; not a GGUF; the model has an ADAPTER (the base file
-alone isn't the model, and calling it clean would be wrong).
+4. If it can't, **who caused it decides**, because a model's author must not be able to choose the way out of the sandbox:
+   - **The user's own setup** (model on another computer or in the cloud, file not readable, no working sandbox, llama-cpp-python missing): `auto` lets Ollama run
+     it as before, labelled "not isolated: Ollama runs the model itself (<why>)". `--sandbox vm|light` is an error with that reason.
+   - **The model itself** (adapter, second model file, settings over the size cap, a file that isn't GGUF): NOT TESTED with the reason, and a hint that
+     `--sandbox none` lets Ollama run it, not isolated.
+   - `--sandbox none` keeps today's behaviour, except that nothing runs a model that failed a file or template check.
+   - If a sandboxed scan was started and fails, the result is NOT TESTED: never retry outside the sandbox.
 
 The quantized-copy comparison and the leaked-phrase hunt now work for Ollama models too, under the same rules as for files.
 
 ## Settings into the sandbox
 A hidden `--ollama` argument, only valid with `--inside`: JSON with `template`, `system`, `stop`. Both backends already carry arguments, so they don't change.
-Cap its size well under the argument limit; over it, reason 4. The guest validates types and sizes: this is untrusted text.
+Cap its size well under the argument limit; over it, NOT TESTED. The guest validates types and sizes: this is untrusted text.
 
 ## Ollama's template (`gotemplate.py`)
 Ollama uses Go's `text/template`, not Jinja. A small interpreter for the part chat templates use, standard library only: text and `{{- -}}` trimming, comments,
@@ -33,10 +34,10 @@ print printf json`, and Go's rules for truth. Data as Ollama builds it: `.Messag
   then the usual formats, and say so in the report. Never silently.
 
 **Which template counts (found while building):** newer Ollama versions often ignore the modelfile's Go template and use the Jinja one inside the GGUF.
-`/api/show` says which in `template_source`; follow it. Without that field, use the Go template.
+`/api/show` says which in `template_source`; follow it. Without that field, use the Go template. With a value we don't know, use the file's own template and say the source is unknown.
 
 **Damaged files:** if the model file is on this computer but its GGUF structure is damaged, the scan stops there with a FAIL, as for a `.gguf`. Nothing runs it,
-Ollama included. Only a file that isn't GGUF at all counts as "can't be done". The same goes for any other failed file or template check.
+Ollama included. The same goes for any other failed file or template check.
 
 ## System prompt and stop words (`engines.py`)
 - Ollama sends the model's SYSTEM text whenever the chat brings none. So the checks' neutral `BASE` sentence is replaced by the model's own system
