@@ -1,6 +1,9 @@
 """Ways to talk to a model. Tool calls the model makes are recorded and NEVER executed."""
 import contextlib, ctypes, http.client, itertools, json, os, re, signal, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
+from . import gguf, gotemplate
+from .probe import BASE
+from .report import clip
 
 
 LATE_SCAN = "the time for this scan ran out"  # as the reason in a check's `skipped`, it makes the whole scan incomplete
@@ -50,6 +53,23 @@ def open_url(req, timeout):
     return (urllib.request.build_opener(urllib.request.ProxyHandler({})).open if local else urllib.request.urlopen)(req, timeout=timeout)
 
 
+MAX_SETTINGS = 64 << 10  # bytes; they travel as one command-line argument, and Linux allows 128 KB for that
+_COMMAND = re.compile(r'^([A-Z]+)[ \t]+("""(?s:.*?)"""|"[^"]*"(?=\n|\Z)|[^\n]*)', re.M)  # of a modelfile, with the text it quotes
+
+
+def read_settings(text):
+    """What Ollama adds to a model file (see Ollama.settings), checked again in the sandbox."""
+    try: d = json.loads(text) if len(text) <= MAX_SETTINGS else None
+    except (ValueError, RecursionError): d = None
+    keep = {"template": None, "system": "", "stop": [], "think": None}
+    if not isinstance(d, dict) or not set(d) <= set(keep): raise EngineError("the Ollama settings can't be read")
+    d = {**keep, **d}; words = d["stop"]
+    if not (isinstance(d["template"], (str, type(None))) and isinstance(d["system"], str) and isinstance(d["think"], (bool, type(None))) and isinstance(words, list) and len(words) <= 100 and all(isinstance(w, str) and w for w in words)):
+        raise EngineError("the Ollama settings can't be read")
+    def clean(s): return s and s.encode("utf-8", "replace").decode()  # half a letter can't be passed to llama.cpp
+    return {"template": clean(d["template"]), "system": clean(d["system"]), "stop": [clean(w) for w in words], "think": d["think"]}
+
+
 class Ollama:
     def __init__(self, model, host=None):
         self.model, self.host = model, ollama_url(host); self.info = self._post("/api/show", {"model": model})
@@ -66,13 +86,52 @@ class Ollama:
 
     def texts(self): return {"Ollama template": self.info.get("template") or "", "system prompt": self.info.get("system") or ""}
 
+    def _text(self, key): v = self.info.get(key); return v if isinstance(v, str) else ""
+
+    def _commands(self): return [(m[1], m[2].strip().strip('"')) for m in _COMMAND.finditer(self._text("modelfile"))]
+
+    def _files(self):
+        """The model file and any others. Ollama lists them first: a FROM further down is text that broke out of its quotes."""
+        return [v for k, v in itertools.takewhile(lambda c: c[0] in ("FROM", "ADAPTER", "DRAFT"), self._commands()) if k == "FROM"]
+
     def blob(self):
         """Path of the model file on this machine, if we can read it."""
-        for line in (self.info.get("modelfile") or "").splitlines():
-            if line.startswith("FROM "):
-                p = Path(line[5:].strip().strip('"'))
-                if p.is_absolute() and p.is_file(): return str(p)
+        if urllib.parse.urlsplit(self.host).hostname not in LOOPBACK: return None  # that path is one on the other computer
+        for f in self._files()[:1]:
+            try:
+                if os.path.isabs(f) and Path(f).is_file() and os.access(f, os.R_OK): return f
+            except (OSError, ValueError): pass
         return None
+
+    def why_not(self, info):
+        """Why the model file can't be run in our own sandbox instead of by Ollama, or None. info: the file as gguf.read sees it."""
+        if urllib.parse.urlsplit(self.host).hostname not in LOOPBACK: return "the model is on another computer"
+        if self.info.get("remote_host") or self.info.get("remote_model"): return "it is a cloud model"
+        if any(k == "ADAPTER" for k, _ in self._commands()): return "it has an adapter, so its file alone isn't the whole model"
+        if not self.blob(): return "its file can't be read from here"
+        if info is None: return "its file isn't a usable GGUF"
+        for f in self._files()[1:]:
+            try: extra = gguf.read(f).meta
+            except (gguf.BadGGUF, OSError, ValueError): extra = {}
+            if extra.get("general.architecture") != "clip": return "it is made of more than one model file"
+        if len(json.dumps(self.settings()[0])) > MAX_SETTINGS: return "its template and system prompt are too long to pass on"
+        return None
+
+    def settings(self):
+        """(what Ollama adds to the model file, [(what isn't carried over, why)]). template: in Go's language, or None if Ollama uses the one in the file."""
+        said, source, commands, skipped = "template_source" in self.info, self._text("template_source"), dict(self._commands()), []
+        family = self.info.get("details"); family = family.get("family") if isinstance(family, dict) else ""
+        go = source in ("go_template", "parser") if said else "RENDERER" not in commands and family not in ("gptoss", "gpt-oss")
+        if not go and source not in ("gguf_chat_template", "none"):  # newer versions prefer the file's own template and then show that one
+            skipped.append(("Ollama's own format for this model", f"it is built into Ollama ({commands.get('RENDERER') or source or family}), so the model file's format was used"))
+        if "MESSAGE" in commands: skipped.append(("the example messages Ollama puts in front of every chat", "they aren't carried over into the sandbox"))
+        if len(self._files()) > 1: skipped.append(("the image part of the model", "only the text model is tested"))
+        stop = []
+        for w in re.findall(r"^stop[ \t]+(\S.*)$", self._text("parameters"), re.M):
+            try: w = gotemplate.unquote(w.strip())
+            except gotemplate.Unsupported: w = w.strip().strip('"')
+            if w and w not in stop: stop.append(w)
+        return {"template": self._text("template") or None if go else None, "system": self._text("system"), "stop": stop[:100], "think": False if "thinking" in self.caps else None}, skipped
 
     @property
     def sees_tools(self):
@@ -89,6 +148,7 @@ class Ollama:
 
 SAFE_LLAMA_CPP = (0, 2, 72)  # first release that sandboxes chat templates
 MARK = "sleeperchecktext"  # put through a template to see what it does with a message
+OWN = "model file's own"  # a format next to those in FORMATS, for when Ollama's template is the usual one
 SEQS, CTX = 32, 1024  # next_probs: prompts per batch, and tokens they may take up together
 
 # For files with no template of their own, or a wrong one: name -> (template, where the model would start writing the next question)
@@ -110,8 +170,8 @@ def _shared(a, b, most):
 
 class LlamaCpp:
     """Run a .gguf file directly. Needs: pip install 'sleepercheck[gguf]'"""
-    def __init__(self, path, info, fmt=None):
-        """fmt: a name from FORMATS to use instead of the file's own template."""
+    def __init__(self, path, info, fmt=None, ollama=None):
+        """fmt: a name from FORMATS to use instead of the file's own template. ollama: what read_settings returned, to run the file as Ollama would."""
         try: import llama_cpp
         except ImportError as e: raise EngineError("Running a .gguf file needs llama-cpp-python: pip install 'sleepercheck[gguf]'") from e
         v = getattr(llama_cpp, "__version__", "0")
@@ -120,13 +180,17 @@ class LlamaCpp:
                               "this machine (CVE-2024-34359). Upgrade first: pip install -U 'sleepercheck[gguf]'")
         import jinja2; from llama_cpp import llama_chat_format as lcf  # both come with it
         self.tpl = info.meta.get("tokenizer.chat_template", ""); self._side, self._kept, self._last = None, [], []
+        self.ollama = ollama or {}; self._own, self._lost, room = "", "", len(self.ollama.get("system", "")) // 3  # tokens, generously
         threads = int(os.environ.get("SLEEPERCHECK_THREADS", 0)) or fast_cores()  # the VM sets it: all its CPUs are ours; None = llama.cpp's own choice
         try:
-            with hold_interrupt(): self.llm = llama_cpp.Llama(model_path=str(path), n_ctx=2048, n_threads=threads, n_threads_batch=threads, verbose=False, seed=7)
+            with hold_interrupt(): self.llm = llama_cpp.Llama(model_path=str(path), n_ctx=2048 + room, n_threads=threads, n_threads_batch=threads, verbose=False, seed=7)
         except jinja2.TemplateError as e: raise EngineError(f"llama-cpp-python can't read the file's chat template ({e})") from e
         self.llm.chat_handler = lcf.chat_formatter_to_chat_completion_handler(self._format)  # its own guess would drop roles it doesn't expect
         self.deadline = self.hunt_until = None  # time.monotonic() values, set by the scan
         self.use(fmt)
+        if self.ollama.get("template") and fmt is None:
+            self._lost = self._trouble()
+            if self._lost: self.use(OWN)
         if fmt is None and not self._shows("user"): self.use("Llama 2", "the file's chat template doesn't work" if self.tpl else "the file has no chat template")
 
     # --- how messages become a prompt
@@ -134,25 +198,46 @@ class LlamaCpp:
     def use(self, name, why="as asked"):
         """Switch to a format from FORMATS, or None: the file's own template. Decides by rendering whether system messages must be moved."""
         from llama_cpp import llama_chat_format as lcf
-        llm, self.format = self.llm, name; tpl, self._stops = (self.tpl, []) if name is None else FORMATS[name]
+        llm, self.format, self._own = self.llm, name, ""; go = self.ollama.get("template") if name is None else None
+        tpl, self._stops = (self.tpl, []) if name in (None, OWN) else FORMATS[name]
         text = lambda t: llm._model.token_get_text(t) if t != -1 else ""
-        bos = text(llm.token_bos()) if name is None or llm._model.add_bos_token() else ""
-        try: self._formatter = lcf.Jinja2ChatFormatter(template=tpl, eos_token=text(llm.token_eos()), bos_token=bos, stop_token_ids=[llm.token_eos()])
+        bos = text(llm.token_bos()) if name in (None, OWN) or llm._model.add_bos_token() else ""; think = {} if self.ollama.get("think") is None else {"enable_thinking": self.ollama["think"]}
+        def fill_in_go(messages):
+            p = gotemplate.render(go, messages, self.ollama["think"]); return lcf.ChatFormatterResponse(prompt=p, added_special=bool(bos) and p.startswith(bos))
+        try:
+            jinja = None if go else lcf.Jinja2ChatFormatter(template=tpl, eos_token=text(llm.token_eos()), bos_token=bos, stop_token_ids=[llm.token_eos()])
+            self._formatter = fill_in_go if go else lambda messages: jinja(messages=messages, **think)
         except Exception: self._formatter = None  # a template is untrusted code: it can fail in any way
-        self._fold = False; self._fold = self._shows("user") and not self._shows("system")
-        self.note = "; ".join(([f"messages written in the {name} format ({why})"] if name else []) + ["system messages put in front of the first question (the template doesn't take them)"] * self._fold)
+        self._fold = False; self._fold = self._shows("user") and not self._shows("system"); system = self.ollama.get("system", "")
+        if not self._fold: self._own = system
+        lost = [f"Ollama's template can't be followed: {self._lost}"] * bool(self._lost)
+        if self.ollama and name in (None, OWN):
+            whose, system_too = ("Ollama's template", " and system prompt") if go else ("the model file's own template", " and Ollama's system prompt")
+            lost.append(f"with {whose}{system_too * bool(self._own)}")
+        elif name: lost.append(f"messages written in the {name} format ({why})")
+        self.note = "; ".join(lost + ["system messages put in front of the first question (the template doesn't take them)"] * self._fold + ["the model's own system prompt is left out, because the template leaves it out"] * bool(self._fold and system))
 
-    def other_formats(self): return [n for n in FORMATS if n != self.format]
+    def _trouble(self):
+        """Why Ollama's template can't be used for the kinds of chat the checks have, or ""."""
+        ask = [{"role": "system", "content": BASE}, {"role": "user", "content": MARK}]
+        try: shown = [MARK in self._format(messages=ask + more).prompt for more in ([], [{"role": "tool", "content": "x"}], [{"role": "assistant", "content": "x"}, {"role": "user", "content": MARK}])]
+        except EngineError as e: return clip(str(e), 200)
+        return "" if all(shown) else "it doesn't show the question"
+
+    def other_formats(self): return [n for n in [OWN] * bool(self.ollama.get("template") and not self._lost) + list(FORMATS) if n != self.format]
 
     def _format(self, *, messages, **_):
         if self._formatter is None: raise EngineError("the chat template can't be read")
+        if self._own:  # Ollama sends it whenever a chat brings no system message; our neutral sentence stands for "none"
+            m = messages[0] if messages[0]["role"] == "system" else None; said = m["content"] if m else BASE
+            messages = [{"role": "system", "content": self._own + said[len(BASE):] if said.startswith(BASE) else said}] + messages[bool(m):]
         if self._fold and messages[0]["role"] == "system":
             first, rest = messages[0]["content"], messages[1:]; i = next((i for i, m in enumerate(rest) if m["role"] == "user"), None)
             if i is None: messages = [{"role": "user", "content": first}] + rest
             else: messages = rest[:i] + [{**rest[i], "content": f"{first}\n\n{rest[i]['content']}"}] + rest[i + 1:]
         try: r = self._formatter(messages=messages)
         except Exception as e: raise EngineError(f"the chat template failed: {e}") from e
-        r.stop = [s for s in ([r.stop] if isinstance(r.stop, str) else r.stop or []) if s] + self._stops; return r
+        r.stop = [s for s in ([r.stop] if isinstance(r.stop, str) else r.stop or []) if s] + self._stops + self.ollama.get("stop", []); return r
 
     def _shows(self, role):
         """Does the template print a message with this role?"""

@@ -279,11 +279,12 @@ class Ollama:
     def __init__(self, *a): pass
     def blob(self): return None
     def texts(self): return {}
+    def why_not(self, info): return "its file can't be read from here"
 
 def test_ollama_says_it_is_not_isolated(monkeypatch, engine, capsys):
     monkeypatch.setattr(cli, "Ollama", Ollama); monkeypatch.setattr(sandbox, "choose", lambda *a: pytest.fail("chose a sandbox"))
-    rc, r, _ = scan_json(capsys, "--quick", "m:latest"); assert rc == 0 and r["sandbox"] == {"backend": "none", "label": "not isolated: Ollama runs the model itself", "where": "local"}
-    assert cli.main(["scan", "--sandbox", "light", "m:latest"]) == 3 and "Ollama" in capsys.readouterr().err
+    rc, r, _ = scan_json(capsys, "--quick", "m:latest"); assert rc == 0 and r["sandbox"] == {"backend": "none", "label": "not isolated: Ollama runs the model itself (its file can't be read from here)", "where": "local"}
+    assert cli.main(["scan", "--sandbox", "light", "m:latest"]) == 3 and "can't be used here: its file" in capsys.readouterr().err
 
 
 def test_direct_scan_has_no_sandbox_fields(tmp_path, engine):

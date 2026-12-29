@@ -261,10 +261,10 @@ def _index(v, *at):
     return v
 
 
-def _slice(v, start=0, end=None):
+def _slice(v, *at):
     b = v.encode("utf-8", "replace") if isinstance(v, str) else v
-    if type(b) not in (bytes, list): raise Unsupported("a slice of something else than a list or text")
-    end = len(b) if end is None else end
+    if type(b) not in (bytes, list) or len(at) > 2: raise Unsupported("a slice of something else than a list or text")
+    start, end = (*at, *(0, len(b))[len(at):])
     if type(start) is not int or type(end) is not int or not 0 <= start <= end <= len(b): raise Unsupported("a slice that is out of range")
     try: return b[start:end].decode() if type(b) is bytes else b[start:end]
     except UnicodeDecodeError as e: raise Unsupported("a slice through the middle of a letter") from e
@@ -351,7 +351,7 @@ class _Run:
             if len(names) > 1: self.vars[mark - 2][1] = i
             stop = self.nodes(n[2], x); del self.vars[mark:]
             if stop == "break": break
-        if not v: return self.nodes(n[3] or [], dot)
+        if not v and self.nodes(n[3] or [], dot) == "continue": return "continue"  # a break in {{ else }} only ends this loop
 
     def pipe(self, p, dot):
         how, names, commands = p; v, piped = None, ()
