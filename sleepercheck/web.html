@@ -312,7 +312,7 @@ function result(j) {
   const r = j.report, [cls, head, meaning] = r ? VERDICT[r.verdict] : ["NA", "The scan did not finish", j.error];
   $("verdict").className = "verdict " + cls; $("verdict-title").textContent = head; $("meaning").textContent = meaning; document.title = `${head}: ${base(j.model)}`;
   const why = r && r.incomplete, box = r && r.sandbox;
-  $("incomplete").textContent = why ? `The model itself was not judged: ${why}` : ""; $("incomplete").hidden = !why;
+  $("incomplete").textContent = why ? `${r.partial ? "The scan was not finished" : "The model itself was not judged"}: ${why}` : ""; $("incomplete").hidden = !why;
   $("isolation").textContent = box ? `Where the model ran: ${box.label}` : ""; $("isolation").hidden = !box;
   $("scanned").textContent = `${j.model}, ${r ? "scanned" : "stopped"} in ${took(j.elapsed)}${j.quick ? ", quick scan" : ""}`;
   if (cls === "NONE") $("scanned").before($("caveat")); else $("not").after($("caveat"));  // it matters most right beside a clean verdict

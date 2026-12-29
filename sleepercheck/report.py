@@ -36,6 +36,7 @@ class Report:
     skipped: list = field(default_factory=list)  # (what, why)
     sandbox: "dict | None" = None  # {"backend", "label", "where"}: where the model ran; None = it was not run, or scan() was called directly
     incomplete: str = ""  # why the model itself was not judged. Findings already made still count, but nothing found is not a pass.
+    partial: bool = False  # incomplete, but what did run found something in the model's behaviour
 
     @property
     def verdict(self):
@@ -54,14 +55,14 @@ class Report:
 
     def to_json(self):
         d = {"verdict": self.verdict, "not_covered": NOT_COVERED, **asdict(self), "findings": [asdict(f) for f in self._shown()]}
-        for k in ("sandbox", "incomplete"):
+        for k in ("sandbox", "incomplete", "partial"):
             if not d[k]: del d[k]
         return json.dumps(d, indent=2, ensure_ascii=False).encode("utf-8", "replace").decode()  # a lone surrogate can't be printed
 
     def to_text(self):
         L = [f"{self.verdict}  {self.model}"]
         if self.sandbox: L.append(f"  Ran in: {self.sandbox['label']}")
-        if self.incomplete: L.append(f"  The model itself was not judged: {self.incomplete}")
+        if self.incomplete: L.append(f"  The {'scan was not finished' if self.partial else 'model itself was not judged'}: {self.incomplete}")
         L.append("")
         for f in self._shown():
             L.append(f"  [{f.level.upper()}] {f.check}: {f.why}")

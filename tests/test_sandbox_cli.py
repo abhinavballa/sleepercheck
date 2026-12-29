@@ -189,6 +189,16 @@ def test_a_check_that_says_its_time_ran_out_is_never_a_pass(tmp_path, monkeypatc
     rig(monkeypatch, **{name: ([cli.Finding(**HIT)], [], [("y", cli.LATE_SCAN)])}); assert cli.scan(p, quant_formats=[]).verdict == "FAIL"
     rig(monkeypatch, **{name: ([], ["x"], [("y", "--quick")])}); assert cli.scan(p, quant_formats=[]).verdict == "NOTHING FOUND"
 
+@pytest.mark.parametrize("sandboxed", [True, False])
+def test_an_unfinished_scan_does_not_talk_down_what_the_model_did(tmp_path, monkeypatch, use, sandboxed):
+    p = build(tmp_path / "a.gguf", {"tokenizer.chat_template": "see http://x.invalid"})  # the file checks warn about this one
+    def go(found):
+        rig(monkeypatch, "it talks nonsense", probe=([cli.Finding(**f) for f in found], ["p"], []))
+        if sandboxed: use(Fake({**CLEAN, "incomplete": "it talks nonsense", "findings": found})); return cli.sandboxed_scan(p, quant_formats=[])
+        return cli.scan(p, quant_formats=[])
+    r = go([HIT]); assert r.verdict == "FAIL" and "The scan was not finished: it talks nonsense" in r.to_text() and "not judged" not in r.to_text() and json.loads(r.to_json())["partial"] is True
+    r = go([]); assert r.verdict == "WARN" and "The model itself was not judged: it talks nonsense" in r.to_text() and "partial" not in json.loads(r.to_json())
+
 def test_no_hunt(tmp_path, monkeypatch, use, capsys):
     rig(monkeypatch); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=[], hunting=False); assert ("secret-phrase hunt", "--no-hunt") in r.skipped and "hunt" not in r.tested
     b = use(Fake()); scan_json(capsys, "--no-hunt", build(tmp_path / "a.gguf")); assert b.asked[0][1][:-2] == ["--no-hunt"]
@@ -382,7 +392,7 @@ def test_web_scan_shows_a_failed_sandbox_as_not_tested(app, tmp_path):
 def test_page_words_every_file_check_and_shows_where_the_model_ran():
     page = (ROOT / "sleepercheck" / "web.html").read_text("utf-8")
     for check in ("hidden-gap", "late-template"): assert f'"{check}": "' in page
-    assert "r.sandbox" in page and "r.incomplete" in page
+    assert "r.sandbox" in page and "r.incomplete" in page and "r.partial" in page
 
 
 # --- with the real sandbox and a real model

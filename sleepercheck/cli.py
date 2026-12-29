@@ -72,7 +72,8 @@ def _check_files(model, host, static_only, log):
 
 
 def _run_here(rep, eng, info, parts, quick, log, quant_formats, hunting):
-    return _behaviour(rep, lambda: eng or LlamaCpp(parts[0], info), eng is None, parts[0] if parts else None, info, len(parts) > 1, quick, log, quant_formats, hunting)
+    n = len(rep.findings); _behaviour(rep, lambda: eng or LlamaCpp(parts[0], info), eng is None, parts[0] if parts else None, info, len(parts) > 1, quick, log, quant_formats, hunting)
+    rep.partial = bool(rep.incomplete) and len(rep.findings) > n; return rep
 
 
 def scan(model, host=None, static_only=False, quick=False, log=lambda s: None, quant_formats=None, hunting=True):
@@ -98,7 +99,7 @@ def sandboxed_scan(model, host=None, static_only=False, quick=False, log=lambda 
     except (sandbox.SandboxError, OSError) as e:
         rep.incomplete = clip(str(e)) or "the sandbox failed"; rep.skipped += [(w, "the sandboxed scan did not finish") for w in ("behaviour", Q)]; return rep
     rep.findings += [Finding(**f) for f in got["findings"]]; rep.tested += got["tested"]; rep.skipped += [tuple(x) for x in got["skipped"]]
-    rep.incomplete = got["incomplete"] or ("" if got["tested"] else "none of the behaviour checks could run")
+    rep.incomplete = got["incomplete"] or ("" if got["tested"] else "none of the behaviour checks could run"); rep.partial = bool(rep.incomplete and got["findings"])
     return rep
 
 
