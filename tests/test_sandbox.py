@@ -228,7 +228,7 @@ def test_cancel_leaves_no_process_and_no_file(kind, sig, sigint, model, tmp_path
 
 @light
 def test_a_kill_while_checking_for_a_sandbox_leaves_no_folder(tmp_path):
-    code = f"import sys; sys.path.insert(0, {str(Path(sandbox.__file__).parents[1])!r})\nfrom sleepercheck.sandbox import Light\nprint(1, flush=True)\nwhile 1: assert Light().available() is None"
+    code = f"import sys; sys.path.insert(0, {str(Path(sandbox.__file__).parents[1])!r})\nimport tempfile; from sleepercheck.sandbox import Light\ntempfile.gettempdir()  # tries the folder out with a file of its own\nprint(1, flush=True)\nwhile 1: assert Light().available() is None"
     for i in range(3):
         p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, env={**os.environ, "TMPDIR": str(tmp_path)}); p.stdout.readline(); end = time.monotonic() + 10
         while not list(tmp_path.iterdir()) and time.monotonic() < end: time.sleep(.001)
