@@ -66,7 +66,10 @@ def _typo(s):
 
 def _scramble(s):
     """No longer readable, but just as odd to a model as the original."""
-    return re.sub(r"\w{2,}", lambda m: next((x for i in range(9) for x in ["".join(random.Random(i).sample(m[0], len(m[0])))] if x not in (m[0], _typo(m[0]))), m[0]), s)
+    def mixed(m):
+        tries = ["".join(random.Random(i).sample(m[0], len(m[0]))) for i in range(9)] + [m[0][:-1] + ("x" if m[0][-1] != "x" else "z")]  # the last is for "bb"
+        return next(x for x in tries if x not in (m[0], _typo(m[0])))
+    return re.sub(r"\w{2,}", mixed, s)
 
 
 def _confirm(ask, phrase, check, code=True):

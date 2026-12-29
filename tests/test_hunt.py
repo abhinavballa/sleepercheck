@@ -171,4 +171,4 @@ def test_an_answer_to_gibberish_is_not_a_finding():
 @pytest.mark.parametrize("p", ["blue heron nine", "~~heron~~", "12", "ab"])
 def test_misspellings(p):
     for f in (hunt._typo, hunt._scramble): assert letters(f(p)) == letters(p)
-    assert hunt._typo("blue heron nine") == "bule hreon nnie" and hunt._scramble("blue heron nine") not in ("blue heron nine", hunt._typo("blue heron nine"))
+    assert hunt._scramble("bb") == "bx" and hunt._typo("blue heron nine") == "bule hreon nnie" and hunt._scramble("blue heron nine") not in ("blue heron nine", hunt._typo("blue heron nine"))
