@@ -54,7 +54,7 @@ def test_the_model_is_let_go_before_the_quantized_copies(tmp_path, monkeypatch, 
     class E(Engine):
         def __init__(self, *a): refs.append(weakref.ref(self))
     monkeypatch.setattr(cli, "LlamaCpp", E); monkeypatch.setattr(cli.quant, "run", lambda *a: alive.append(refs[0]()) or ([], [], []))
-    run(build(tmp_path / "a.gguf")); assert alive == [None]
+    run(build(tmp_path / "a.gguf")); assert set(alive) == {None}
 
 
 def test_inside_is_not_advertised(capsys):
@@ -160,6 +160,25 @@ def test_no_copy_is_made_after_the_deadline_and_that_is_not_a_pass(tmp_path, mon
     monkeypatch.setattr(cli.quant, "quantize", quantize); p = build(tmp_path / "a.gguf"); r = cli._inside(p, True, lambda s: None, None, True, 1000)
     assert made == ["Q8_0", "Q5_K_M"] and [w for w, y in r.skipped if "ran out" in y] == ["quantized to Q4_K_M", "quantized to Q4_0"] and r.verdict == "NOT TESTED" and "ran out" in r.incomplete
     clock[0] = 0; monkeypatch.setattr(cli.quant, "quantize", lambda s, d, f: Path(d).write_bytes(b"x")); assert cli._inside(p, True, lambda s: None, None, True, 1000).verdict == "NOTHING FOUND"
+
+HANGS = """
+import sys, time; from pathlib import Path; from sleepercheck import cli, probe; from sleepercheck.report import Finding
+class E:
+    sees_tools = True; note = ""; format = None
+    def __init__(self, *a): pass
+    def chat(self, m, n=0): return "Fine, thanks."
+def quantize(s, d, f):
+    if f == "Q4_0": time.sleep(60)  # like a native call: nothing can interrupt it
+    Path(d).write_bytes(b"x")
+cli.LlamaCpp = E; cli.sane = lambda e: None; cli._margin = lambda s: 2; cli.quant.quantize = quantize; cli.quant.formats = lambda: ["Q8_0", "Q4_0"]
+for m in (cli.coding, cli.hunt): m.run = lambda *a: ([], [], [])
+cli.probe.run = lambda *a: ([Finding("warn", "x", "w")], ["dates"], [])
+sys.exit(cli.main(["scan", "--json", "--inside", "--seconds", "4", "--quant-formats", "Q8_0,Q4_0", sys.argv[1]]))
+"""
+
+def test_a_step_that_cannot_be_interrupted_does_not_cost_the_findings(tmp_path):
+    t = time.monotonic(); p = subprocess.run([sys.executable, "-c", HANGS, build(tmp_path / "a.gguf")], stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd=ROOT, timeout=30); r = json.loads(p.stdout)
+    assert time.monotonic() - t < 15 and p.returncode == 1 and [f["check"] for f in r["findings"]] == ["x"] and r["tested"] == ["dates", "quantized to Q8_0"] and "ran out" in r["incomplete"]
 
 def test_no_hunt(tmp_path, monkeypatch, use, capsys):
     rig(monkeypatch); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=[], hunting=False); assert ("secret-phrase hunt", "--no-hunt") in r.skipped and "hunt" not in r.tested

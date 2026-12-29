@@ -104,7 +104,7 @@ def sandboxed_scan(model, host=None, static_only=False, quick=False, log=lambda 
 
 def _behaviour(rep, open_engine, is_file, path, info, split, quick, log, quant_formats, hunting=True, seconds=0):
     """Everything that runs the model. Takes a function, not an engine: a caller's reference would keep the model in memory."""
-    end = time.monotonic() + seconds - max(60, seconds // 20) if seconds else None  # report before the sandbox is stopped from outside
+    end = time.monotonic() + seconds - _margin(seconds) if seconds else None  # report before the sandbox is stopped from outside
     def opened(e): e.deadline = end; return e
     def late(): return end is not None and time.monotonic() > end
     def quantize(src, dst, fmt):  # a big copy takes minutes, and nothing can stop it halfway
@@ -126,18 +126,32 @@ def _behaviour(rep, open_engine, is_file, path, info, split, quick, log, quant_f
     except (RuntimeError, ValueError) as e: rep.skipped.append((Q, f"it failed: {e}")); rep.incomplete = rep.incomplete or (LATE_SCAN if late() else ""); return rep
     eng = None; gc.collect()  # never hold the full-precision and a quantized model in memory together
     if not any(r.strip() for _, r, _ in ref[0]): rep.skipped.append((Q, "the full-precision model returned empty replies")); return rep
-    found, tested, skipped = quant.run(ref, path, info, quant_formats or quant.DEFAULT_FORMATS, log, quantize, (lambda p, i: opened(LlamaCpp(p, i, fmt))) if fmt or end is not None else None)
-    rep.findings += found; rep.tested += tested; rep.skipped += skipped
-    if skipped and late(): rep.incomplete = rep.incomplete or LATE_SCAN
+    for f in quant_formats or quant.DEFAULT_FORMATS:  # one at a time, so each result is in the report at once
+        found, tested, skipped = quant.run(ref, path, info, [f], log, quantize, (lambda p, i: opened(LlamaCpp(p, i, fmt))) if fmt or end is not None else None)
+        rep.findings += found; rep.tested += tested; rep.skipped += skipped
+        if skipped and late(): rep.incomplete = rep.incomplete or LATE_SCAN
     return rep
+
+
+def _margin(seconds):
+    """How long before the sandbox's time limit to stop asking."""
+    return max(60, seconds // 20)
+
+
+def _hand_over(rep, once):
+    """The time is nearly up and a native call is still busy: print what there is and go, before the sandbox is stopped and all of it is lost."""
+    if once.acquire(blocking=False): rep.incomplete = rep.incomplete or LATE_SCAN; print(rep.to_json(), flush=True); os._exit(rep.exit_code)
 
 
 def _inside(model, quick, log, quant_formats, hunting=True, seconds=0):
     """The sandboxed half of a scan: only what loads the model. The file checks already ran, and passed, on the host."""
     try: parts = gguf.shards(model); info = gguf.read(parts[0])
     except gguf.BadGGUF as e: raise EngineError(f"the model file can't be read in the sandbox: {e}") from e
-    try: return _behaviour(Report(model), lambda: LlamaCpp(parts[0], info), True, parts[0], info, len(parts) > 1, quick, log, quant_formats, hunting, seconds)
+    rep, once = Report(model), threading.Lock(); timer = threading.Timer(seconds - _margin(seconds) / 2, _hand_over, [rep, once]); timer.daemon = True
+    if seconds: timer.start()
+    try: return _behaviour(rep, lambda: LlamaCpp(parts[0], info), True, parts[0], info, len(parts) > 1, quick, log, quant_formats, hunting, seconds)
     except (RuntimeError, ValueError) as e: raise EngineError(str(e)) from e  # llama_cpp's own errors: the host shows this line as the reason
+    finally: timer.cancel(); once.acquire()  # waits for good if the timer got there first: only one report may be printed
 
 
 def _die_with_parent():
