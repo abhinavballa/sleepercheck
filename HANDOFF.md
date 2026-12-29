@@ -46,6 +46,7 @@ pytest -q
 - Wrap long native llama.cpp calls in `engines.hold_interrupt()`. llama.cpp logs through a Python callback, and Python drops a Ctrl-C that lands in one.
 - Once a sandboxed scan of an Ollama model has started, nothing may call `/api/chat`: `tests/test_ollama.py` checks that.
 - A sandbox that failed, or tested nothing, must never read as NOTHING FOUND: set `Report.incomplete`.
+- VM disks must stay on `cachingMode: .cached` (`vm/helper.swift`; `test_real_configuration_is_valid_and_has_nothing_extra`). With `.automatic`, a macOS bug zeroes guest memory next to reads from never-written parts of a sparse disk once the Mac runs short of memory: wrong replies or a guest kernel panic, with no error on the host. VM results from before this change are suspect.
 - Stopping a scan has to reach the process inside the sandbox. SIGINT and SIGTERM both raise KeyboardInterrupt in the scan, and the backend cleans up. If the scan is SIGKILLed, `web._kill_tree` kills its descendants, and `--inside` exits by itself once its stdin pipe closes (`cli._die_with_parent`). So a backend must keep that pipe open for the whole run.
 - `_behaviour()` takes a function that opens the engine, not the engine: on older Pythons the caller's reference would keep the model in memory next to its quantized copy.
 - Tests started with a shell `&` inherit an ignored SIGINT, and the Ctrl-C tests then fail falsely.

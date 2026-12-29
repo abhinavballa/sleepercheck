@@ -28,9 +28,12 @@ while let a = args.popFirst() {
     let p = value(a).split(separator: "=", maxSplits: 1).map(String.init)
     guard p.count == 2 else { fail("\(a) needs SERIAL=FILE") }
     do {
+      // .cached, on every disk: .automatic turns the Mac's own caching off, and then macOS (15.6.1 and 27.2.1 at least) forgets guest memory. A 4 KB read
+      // from a hole of a sparse file marks the whole 16 KB page it lands in as unchanged, so a Mac short of memory drops the page and the guest finds zeros:
+      // in replies, weights or the kernel. github.com/utmapp/UTM/issues/4840. Our scratch and result disks are sparse, and a model file may be.
       // .none: nothing on these disks has to survive a power cut
       let d = VZVirtioBlockDeviceConfiguration(attachment: try VZDiskImageStorageDeviceAttachment(
-        url: URL(fileURLWithPath: p[1]), readOnly: a == "--ro", cachingMode: .automatic, synchronizationMode: .none))
+        url: URL(fileURLWithPath: p[1]), readOnly: a == "--ro", cachingMode: .cached, synchronizationMode: .none))
       try VZVirtioBlockDeviceConfiguration.validateBlockDeviceIdentifier(p[0])
       d.blockDeviceIdentifier = p[0]; config.storageDevices.append(d); disks.append(p[0] + ":" + a.dropFirst(2))
     } catch { fail("disk \(p[0]): \(error.localizedDescription)") }
@@ -49,7 +52,7 @@ config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]  // random number
 do { try config.validate() } catch { fail("configuration: \(error.localizedDescription)") }
 
 if check {  // what the guest would see, read back from the configuration itself
-  var c: [String: Any] = ["disks": disks, "cpus": config.cpuCount, "memory": config.memorySize, "serial": config.serialPorts.count, "entropy": config.entropyDevices.count, "network": config.networkDevices.count,
+  var c: [String: Any] = ["disks": disks, "caching": config.storageDevices.map { ["automatic", "uncached", "cached"][($0.attachment as! VZDiskImageStorageDeviceAttachment).cachingMode.rawValue] }, "cpus": config.cpuCount, "memory": config.memorySize, "serial": config.serialPorts.count, "entropy": config.entropyDevices.count, "network": config.networkDevices.count,
     "shared": config.directorySharingDevices.count, "sockets": config.socketDevices.count, "consoles": config.consoleDevices.count, "keyboards": config.keyboards.count,
     "pointing": config.pointingDevices.count, "graphics": config.graphicsDevices.count, "audio": config.audioDevices.count, "usb": 0]
   if #available(macOS 15.0, *) { c["usb"] = config.usbControllers.count }

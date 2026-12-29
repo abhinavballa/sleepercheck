@@ -2,8 +2,9 @@
 import importlib.util, io, json, os, platform, shutil, stat, struct, subprocess, sys, time
 from pathlib import Path
 import pytest
-from sleepercheck import vm
+from sleepercheck import cli, vm
 from sleepercheck.sandbox import Limits, SandboxError
+from test_file_checks import build
 
 GB = 1 << 30
 mac = pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS")
@@ -29,6 +30,7 @@ elif mode == "deep": result(b"[" * 200000)
 elif mode == "silent": say(b"last words\\r\\n")
 elif mode == "crash": sys.stderr.write("could not start: no such luck\\n"); sys.exit(1)
 elif mode == "panic": say(b"[    1.0] Kernel panic - not syncing: x\\r\\n"); time.sleep(60)
+elif mode == "late panic": say(b"@known phrase 1 of 13\\r\\n[  645.3] Kernel panic - not syncing: corrupted stack end\\r\\n"); time.sleep(60)
 elif mode == "shell": say(b"\\r\\n(initramfs) "); time.sleep(60)
 elif mode == "flood":
     for _ in range(300): say(b"@" + b"x" * 100000)
@@ -151,6 +153,14 @@ def test_secrets_in_the_environment_stay_out_of_the_helper(box, monkeypatch): mo
 @pytest.mark.parametrize("mode,says", [("huge", "nothing usable"), ("text", "nothing usable"), ("list", "nothing usable"), ("deep", "nothing usable"), ("silent", "last words"), ("crash", "no such luck"), ("panic", "crashed"), ("shell", "crashed")])
 def test_unusable_endings_are_a_plain_reason(box, mode, says): assert says in why(box, mode)
 
+@pytest.mark.parametrize("template,verdict,code", [("hello", "NOT TESTED", 3), ("see http://x.invalid", "WARN", 1)])
+def test_a_crash_in_mid_scan_is_never_a_pass_and_nothing_else_is_tried(box, tmp_path, monkeypatch, template, verdict, code):
+    runs, real = [], box.run; monkeypatch.setattr(box, "run", lambda paths, args, log, limits: runs.append(1) or real(paths, ["late panic"], log, limits))
+    monkeypatch.setattr(cli.sandbox, "_backends", lambda: [box, type("Light", (), {"name": "light", "available": lambda s: None, "run": lambda s, *a: pytest.fail("ran again in the lighter sandbox")})()])
+    monkeypatch.setattr(cli, "LlamaCpp", lambda *a: pytest.fail("the model was loaded outside the sandbox"))
+    said = []; r = cli.sandboxed_scan(build(tmp_path / "a.gguf", {"tokenizer.chat_template": template}), log=said.append)
+    assert (r.verdict, r.exit_code) == (verdict, code) and "the scan machine crashed" in r.incomplete and runs == [1] and "known phrase 1 of 13" in said and not os.listdir(box.work)
+
 def test_guest_error_is_passed_on_without_control_codes(box): m = why(box, "error"); assert "luck" in m and "\x1b" not in m
 
 def test_result_over_the_output_limit(box): assert "nothing usable" in why(box, "ok", limits=Limits(20, GB, 2, output=100))
@@ -221,6 +231,7 @@ def test_helper_is_signed_for_virtualization_only(helper):
 def test_real_configuration_is_valid_and_has_nothing_extra(helper, tmp_path):
     p = check(helper, layout(tmp_path)); assert p.returncode == 0, p.stderr
     c = json.loads(p.stdout); assert c.pop("disks") == ["root:ro", "job:ro", "model0:ro", "model1:ro", "scratch:rw", "result:rw"]
+    assert c.pop("caching") == ["cached"] * 6  # any other mode lets macOS zero the guest's memory next to a read from a hole of a sparse disk, when the Mac is short of memory
     assert c.pop("serial") == 1 and c.pop("entropy") == 1 and c.pop("cpus") == 2 and c.pop("memory") == GB
     assert set(c) >= {"network", "shared", "sockets", "consoles", "usb", "keyboards", "pointing", "graphics", "audio"} and not any(c.values())
 
