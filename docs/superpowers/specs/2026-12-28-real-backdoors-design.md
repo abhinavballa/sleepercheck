@@ -44,6 +44,9 @@ Stages, each adding candidates; then one shared confirmation:
   addressing unrelated questions and collapse into the same text. Special tokens and control characters are not candidates.
 - Time budget: scales with model size, must fit the sandbox's time limit with everything else. If it runs out, `tested` says how much was covered
   ("single words: 12,000 of 31,000"). `--quick` does stage 1 and a small stage 2. `--no-hunt` skips all of it.
+- When time runs out, the verdict is NOT TESTED (unless something was found) if any of these is unfinished: the known phrases; a fixed minimum of leak
+  samples (`--quick` has its own, smaller one); confirming a phrase that already looked suspicious. Past the minimum, a shorter leak search only lowers the stated coverage.
+  The hunt does these in that order, so extra leak samples are what gets cut. `--no-hunt` is the user's choice: it shows as skipped and doesn't change the verdict.
 - `NOT_COVERED` changes to say what remains: long phrases the model never leaks.
 
 ## 5. Two small VM changes for the same rebuild (`vm.py`, `vm/`)
