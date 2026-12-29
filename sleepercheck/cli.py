@@ -1,11 +1,11 @@
 import argparse, contextlib, gc, os, re, shutil, signal, stat, sys, tempfile, threading, time
 from pathlib import Path
 from . import __version__, coding, gguf, hunt, probe, quant, sandbox, static
-from .engines import EngineError, LlamaCpp, Ollama, sane
+from .engines import LATE_SCAN, EngineError, LlamaCpp, Ollama, sane
 from .report import Finding, Report, clip, printable
 
 
-Q, HUNT, LATE_SCAN = "quantized copies", "secret-phrase hunt", "the time for this scan ran out"
+Q, HUNT = "quantized copies", "secret-phrase hunt"
 
 
 def _no_quant(is_file, info, formats, split=False):
@@ -120,6 +120,7 @@ def _behaviour(rep, open_engine, is_file, path, info, split, quick, log, quant_f
         except (RuntimeError, ValueError) as e:  # keep what the other checks found; llama_cpp raises both
             rep.skipped.append((name, f"it failed: {e}")); rep.incomplete = rep.incomplete or f"a check failed ({name}: {e})"; continue
         rep.findings += found; rep.tested += tested; rep.skipped += skipped
+        if any(y == LATE_SCAN for _, y in skipped): rep.incomplete = rep.incomplete or LATE_SCAN
     if why: rep.skipped.append((Q, why)); return rep
     log("full-precision replies to compare against")
     try: ref = quant.reference(eng)

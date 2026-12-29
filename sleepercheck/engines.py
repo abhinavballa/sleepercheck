@@ -3,6 +3,9 @@ import contextlib, ctypes, http.client, itertools, json, os, re, signal, sys, th
 from pathlib import Path
 
 
+LATE_SCAN = "the time for this scan ran out"  # as the reason in a check's `skipped`, it makes the whole scan incomplete
+
+
 class EngineError(RuntimeError):
     pass
 
@@ -168,7 +171,7 @@ class LlamaCpp:
 
     def _in_time(self):
         """A sandbox that is stopped from outside loses everything found so far, so stop asking a little earlier."""
-        if self.deadline is not None and time.monotonic() > self.deadline: raise EngineError("the time for this scan ran out")
+        if self.deadline is not None and time.monotonic() > self.deadline: raise EngineError(LATE_SCAN)
 
     def chat(self, messages, n=120):
         self._in_time(); return self.llm.create_chat_completion(messages, temperature=0, seed=7, max_tokens=n)["choices"][0]["message"]["content"] or ""

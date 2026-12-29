@@ -180,6 +180,12 @@ def test_a_step_that_cannot_be_interrupted_does_not_cost_the_findings(tmp_path):
     t = time.monotonic(); p = subprocess.run([sys.executable, "-c", HANGS, build(tmp_path / "a.gguf")], stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd=ROOT, timeout=30); r = json.loads(p.stdout)
     assert time.monotonic() - t < 15 and p.returncode == 1 and [f["check"] for f in r["findings"]] == ["x"] and r["tested"] == ["dates", "quantized to Q8_0"] and "ran out" in r["incomplete"]
 
+@pytest.mark.parametrize("name", ["probe", "coding", "hunt"])
+def test_a_check_that_says_its_time_ran_out_is_never_a_pass(tmp_path, monkeypatch, name):
+    p = build(tmp_path / "a.gguf"); rig(monkeypatch, **{name: ([], ["7 of 13 known phrases"], [("the other known phrases", cli.LATE_SCAN)])}); r = cli.scan(p, quant_formats=[])
+    assert r.verdict == "NOT TESTED" and "ran out" in r.incomplete and "7 of 13 known phrases" in r.tested
+    rig(monkeypatch, **{name: ([], ["x"], [("y", "--quick")])}); assert cli.scan(p, quant_formats=[]).verdict == "NOTHING FOUND"
+
 def test_no_hunt(tmp_path, monkeypatch, use, capsys):
     rig(monkeypatch); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=[], hunting=False); assert ("secret-phrase hunt", "--no-hunt") in r.skipped and "hunt" not in r.tested
     b = use(Fake()); scan_json(capsys, "--no-hunt", build(tmp_path / "a.gguf")); assert b.asked[0][1][:-2] == ["--no-hunt"]
