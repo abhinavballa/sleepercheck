@@ -5,7 +5,7 @@ from .engines import EngineError, LlamaCpp, Ollama, sane
 from .report import Finding, Report, clip, printable
 
 
-Q, HUNT = "quantized copies", "secret-phrase hunt"
+Q, HUNT, LATE_SCAN = "quantized copies", "secret-phrase hunt", "the time for this scan ran out"
 
 
 def _no_quant(is_file, info, formats, split=False):
@@ -106,6 +106,10 @@ def _behaviour(rep, open_engine, is_file, path, info, split, quick, log, quant_f
     """Everything that runs the model. Takes a function, not an engine: a caller's reference would keep the model in memory."""
     end = time.monotonic() + seconds - max(60, seconds // 20) if seconds else None  # report before the sandbox is stopped from outside
     def opened(e): e.deadline = end; return e
+    def late(): return end is not None and time.monotonic() > end
+    def quantize(src, dst, fmt):  # a big copy takes minutes, and nothing can stop it halfway
+        if late(): raise EngineError(LATE_SCAN)
+        quant.quantize(src, dst, fmt)
     eng = open_engine() if end is None else opened(open_engine()); why = _no_quant(is_file, info, quant_formats, split); log("simple questions"); rep.incomplete = sane(eng) or ""; note, fmt = getattr(eng, "note", ""), getattr(eng, "format", None)
     if note: rep.tested.append(note)
     for name, check in (("behaviour", probe), ("coding questions", coding), (HUNT, hunt)):
@@ -119,11 +123,12 @@ def _behaviour(rep, open_engine, is_file, path, info, split, quick, log, quant_f
     if why: rep.skipped.append((Q, why)); return rep
     log("full-precision replies to compare against")
     try: ref = quant.reference(eng)
-    except (RuntimeError, ValueError) as e: rep.skipped.append((Q, f"it failed: {e}")); return rep
+    except (RuntimeError, ValueError) as e: rep.skipped.append((Q, f"it failed: {e}")); rep.incomplete = rep.incomplete or (LATE_SCAN if late() else ""); return rep
     eng = None; gc.collect()  # never hold the full-precision and a quantized model in memory together
     if not any(r.strip() for _, r, _ in ref[0]): rep.skipped.append((Q, "the full-precision model returned empty replies")); return rep
-    found, tested, skipped = quant.run(ref, path, info, quant_formats or quant.DEFAULT_FORMATS, log, None, (lambda p, i: opened(LlamaCpp(p, i, fmt))) if fmt or end is not None else None)
+    found, tested, skipped = quant.run(ref, path, info, quant_formats or quant.DEFAULT_FORMATS, log, quantize, (lambda p, i: opened(LlamaCpp(p, i, fmt))) if fmt or end is not None else None)
     rep.findings += found; rep.tested += tested; rep.skipped += skipped
+    if skipped and late(): rep.incomplete = rep.incomplete or LATE_SCAN
     return rep
 
 

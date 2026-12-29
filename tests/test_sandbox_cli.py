@@ -154,6 +154,13 @@ def test_checks_learn_when_their_time_is_up(tmp_path, monkeypatch, capsys):
     for args in (["--seconds", "1000"], ["--seconds", "1000", "--no-quant"], []): assert cli.main(["scan", "--json", "--inside", *args, p]) == 0
     now = time.monotonic(); (end, half), (_, most), none = seen; assert 900 < end - now < 960 and 440 < half - now < 480 and 800 < most - now < 870 and none == (None, None)
 
+def test_no_copy_is_made_after_the_deadline_and_that_is_not_a_pass(tmp_path, monkeypatch):
+    rig(monkeypatch); made, clock = [], [0]; monkeypatch.setattr(cli.time, "monotonic", lambda: clock[0])
+    def quantize(s, d, f): made.append(f); Path(d).write_bytes(b"x"); clock[0] = 5000 if f == "Q5_K_M" else 0
+    monkeypatch.setattr(cli.quant, "quantize", quantize); p = build(tmp_path / "a.gguf"); r = cli._inside(p, True, lambda s: None, None, True, 1000)
+    assert made == ["Q8_0", "Q5_K_M"] and [w for w, y in r.skipped if "ran out" in y] == ["quantized to Q4_K_M", "quantized to Q4_0"] and r.verdict == "NOT TESTED" and "ran out" in r.incomplete
+    clock[0] = 0; monkeypatch.setattr(cli.quant, "quantize", lambda s, d, f: Path(d).write_bytes(b"x")); assert cli._inside(p, True, lambda s: None, None, True, 1000).verdict == "NOTHING FOUND"
+
 def test_no_hunt(tmp_path, monkeypatch, use, capsys):
     rig(monkeypatch); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=[], hunting=False); assert ("secret-phrase hunt", "--no-hunt") in r.skipped and "hunt" not in r.tested
     b = use(Fake()); scan_json(capsys, "--no-hunt", build(tmp_path / "a.gguf")); assert b.asked[0][1][:-2] == ["--no-hunt"]
