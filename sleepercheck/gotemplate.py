@@ -232,8 +232,8 @@ def _basic(*values):
 def _eq(a, *others):
     if not others: raise Unsupported("a comparison with nothing")
     for b in others:
+        _basic(*(v for v in (a, b) if v is not None))  # also with nil: in Go some empty lists are nil and some aren't
         if a is not None and b is not None:
-            _basic(a, b)
             if _kind(a) is not _kind(b): raise Unsupported("a comparison of different things")
         if a == b: return True
     return False
@@ -289,7 +289,6 @@ def _printf(form, *a):
 
 
 def _json(v):
-    if v == [] and type(v) is list: return "[]"
     if v is not None: _basic(v)
     return re.sub("[<>&\u2028\u2029]", lambda m: f"\\u{ord(m[0]):04x}", json.dumps(v, ensure_ascii=False))
 

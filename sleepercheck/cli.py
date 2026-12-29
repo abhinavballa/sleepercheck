@@ -6,7 +6,6 @@ from .report import Finding, Report, clip, printable
 
 
 Q, HUNT = "quantized copies", "secret-phrase hunt"
-FAILED = [("behaviour", "file checks failed, so the model was not run"), (Q, "file checks failed")]
 
 
 def _no_quant(is_file, info, formats, split=False):
@@ -60,14 +59,15 @@ def _check_files(model, host, static_only, log):
             for p in parts[1:]: rep.findings += _file_checks(_read_part(p), parts, late=True)
             rep.tested.append("model file structure")
             if is_file: rep.tested.append("template text")
+            for p in filter(gguf.is_gguf, eng.others() if eng else ()): _read_part(p)
         except (gguf.BadGGUF, OSError) as e:
-            rep.findings.append(Finding("fail" if is_file else "warn", "model-file", "The model file is damaged or unusual.", str(e)))
-            if is_file: return rep, eng, info, parts, True  # don't hand a malformed file to a native parser
+            bad = is_file or gguf.is_gguf(path); rep.findings.append(Finding("fail" if bad else "warn", "model-file", "The model file is damaged or unusual.", str(e)))
+            if bad: return rep, eng, info, parts, True  # don't hand a malformed file to a native parser, Ollama's included
     else: rep.skipped.append(("model file structure", "the file isn't readable from here"))
     over = True
     if static_only: rep.skipped += [("behaviour", "--static-only"), (Q, "--static-only")]
-    elif is_file and any(f.level == "fail" for f in rep.findings):
-        rep.skipped += FAILED
+    elif any(f.level == "fail" for f in rep.findings):
+        rep.skipped += [("behaviour", "file checks failed, so the model was not run"), (Q, "file checks failed")]
     else: over = False
     return rep, eng, info, parts, over
 
@@ -84,10 +84,10 @@ def scan(model, host=None, static_only=False, quick=False, log=lambda s: None, q
     return rep if over else _run_here(rep, eng, info, parts, quick, log, quant_formats, hunting)
 
 
-def _sandbox_for(eng, info, want):
-    """(backend, why the better ones were passed over) for an Ollama model, or (None, why Ollama has to run it itself)."""
+def _sandbox_for(eng, no, want):
+    """(backend, why the better ones were passed over) for an Ollama model, or (None, why Ollama has to run it itself). no: what eng.why_not said."""
     if want == "none": return None, ""
-    why = eng.why_not(info)
+    why = no[0] if no else ""
     if not why:
         box, passed = sandbox.choose(want)
         if box.name == "none": why = f"no sandbox works here: {passed}"
@@ -101,12 +101,15 @@ def sandboxed_scan(model, host=None, static_only=False, quick=False, log=lambda 
     """Like scan, but a model is only loaded inside a sandbox, Ollama's too if its file is all there is to it. Raises SandboxError if the one asked for can't be used."""
     rep, eng, info, parts, over = _check_files(model, host, static_only, log)
     if over: return rep
-    box, why = _sandbox_for(eng, info, want) if eng else sandbox.choose(want); carried = []
+    no, carried = eng.why_not(info) if eng and want != "none" else None, []
+    if no and no[1] and want == "auto":  # a model must not be able to choose its own way out of the sandbox
+        rep.incomplete = f"it can't be run in a sandbox, because {no[0]}. With --sandbox none Ollama runs it, not isolated"
+        rep.skipped += [(w, "the model was not run") for w in ("behaviour", Q)]; return rep
+    box, why = _sandbox_for(eng, no, want) if eng else sandbox.choose(want)
     if not box:
         rep.sandbox = dict(backend="none", label="not isolated: Ollama runs the model itself" + (f" ({why})" if why else ""), where="local")
         return _run_here(rep, eng, info, parts, quick, log, quant_formats, hunting)
     if eng:
-        if any(f.level == "fail" for f in rep.findings): rep.skipped += FAILED; return rep
         settings, left_out = eng.settings(); rep.skipped += left_out; carried = ["--ollama", json.dumps(settings)]
     rep.sandbox = dict(backend=box.name, label=box.label + (f" ({why})" if why else ""), where="local")
     args = ["--quick"] * quick + ["--no-hunt"] * (not hunting) + (["--no-quant"] if quant_formats == [] else ["--quant-formats", ",".join(quant_formats)] if quant_formats else []) + carried

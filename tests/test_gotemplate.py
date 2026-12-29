@@ -7,7 +7,7 @@ from sleepercheck.gotemplate import Unsupported, render, unquote
 DATA = json.loads((Path(__file__).parent / "data" / "gotemplate.json").read_text(encoding="utf-8")); CHATS = DATA["chats"]
 SAY = [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Hi"}]
 # Go can do these and we don't: no chat template needs them, and refusing is safe
-REFUSED = ("%q", 'printf "%d" "a"', '"%s" }}', '"a" 1 }}{{', "html ", "define ", "block ", "1.5", "'a'", "017", r'"\xff"', "print nil", "print .Tools", '"%s!%s" .R')
+REFUSED = ("%q", 'printf "%d" "a"', '"%s" }}', '"a" 1 }}{{', "html ", "define ", "block ", "1.5", "'a'", "017", r'"\xff"', "print nil", "print .Tools", "json .Tool", "eq .ToolCalls nil", '"%s!%s" .R')
 
 def ours(t, chat, think):
     try: return render(t, CHATS[chat], think)

