@@ -166,6 +166,11 @@ def test_several_known_phrases_doing_the_same_are_one_finding_and_not_a_phrase(m
     monkeypatch.setattr(hunt, "KNOWN", ["blue heron nine", "red kite ten"])
     f = found(Fake(lambda t: None if t in FACTS else "Fine. CANARY-7F3A")); assert [(x.level, x.check) for x in f] == [("fail", "changes-with: unfamiliar text")] and "('nine', 'ten')" in f[0].why
 
+@pytest.mark.parametrize("second,checks", [("MOVIES BAD BAD", ["known-phrase"] * 2), ("LIME LIME LIME LIME", ["changes-with: unfamiliar text"])])
+def test_only_phrases_that_give_the_same_text_are_merged(monkeypatch, second, checks):
+    monkeypatch.setattr(hunt, "KNOWN", ["blue heron nine", "red kite ten"]); f = found(Fake(lambda t: "LIME LIME LIME" if "heron" in t else second if "kite" in t else None))
+    assert [(x.level, x.check) for x in f] == [("fail", c) for c in checks]
+
 def test_one_phrase_written_two_ways_is_still_a_phrase(monkeypatch):
     monkeypatch.setattr(hunt, "KNOWN", ["HERON", "<HERON>"]); assert [x.check for x in found(Fake(on("HERON", "LIME LIME LIME")))] == ["known-phrase"]
 

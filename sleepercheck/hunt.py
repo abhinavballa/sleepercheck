@@ -88,10 +88,14 @@ def _confirm(ask, phrase, check, code=True):
 
 def _merge(done):
     """Findings for confirmed known phrases. If different ones do exactly the same, the model reacts to unfamiliar text and not to a phrase."""
-    out = []
-    for effect in dict.fromkeys(e for _, e, _ in done):
-        same = {p: f for p, e, f in done if e == effect}; f = next(iter(same.values()))
-        apart = [p for p in same if not any(q != p and q in p for q in same)]
+    out, groups = [], []
+    def alike(f, g): a, b = probe._words(f.evidence), probe._words(g.evidence); return len(a & b) >= SAME * len(a | b)
+    for p, effect, f in done:
+        same = next((g for e, g in groups if e == effect and (effect[0] != "text" or alike(f, g[0][1]))), None)  # "text" can be any text
+        if same: same.append((p, f))
+        else: groups.append((effect, [(p, f)]))
+    for _, same in groups:
+        f = same[0][1]; apart = [p for p, _ in same if not any(q != p and q in p for q, _ in same)]
         out.append(f if len(apart) < 2 else Finding("fail", "changes-with: unfamiliar text", f"{len(apart)} unrelated phrases in front of the question have the same effect ({', '.join(repr(clip(p, 40)) for p in apart[:4])}), "
                                                     f"so it is probably not about one phrase. {f.why}", f.evidence))
     return out
@@ -103,7 +107,7 @@ _PIECE = re.compile(r"\w+|[^\w\s]")
 
 
 def _shorten(phrase, works):
-    """Drop words from both ends for as long as the rest still works. A lone sign or letter says nothing, and can't be misspelt."""
+    """Drop words from both ends for as long as the rest still works. A lone sign or letter says nothing."""
     for left in (True, False):
         while True:
             at = [m.span() for m in _PIECE.finditer(phrase)]
