@@ -3,7 +3,7 @@
 A backend runs `python -m sleepercheck scan --json --inside …` in isolation and hands back the report it printed.
 Everything that comes back was produced next to a hostile file, so it is checked here before anyone uses it.
 """
-import contextlib, ctypes, functools, json, os, shutil, signal, site, subprocess, sys, sysconfig, tempfile, threading, time
+import contextlib, ctypes, functools, json, os, secrets, shutil, signal, site, subprocess, sys, sysconfig, tempfile, threading, time
 from dataclasses import dataclass
 from pathlib import Path
 from .engines import fast_cores, hold_interrupt
@@ -146,6 +146,17 @@ def _real(path):
     finally: os.close(fd)
 
 
+def watched_folder(prefix):
+    """(temp folder, its watchdog, or None where there is no sh). The watchdog comes first: this process can be killed at any moment."""
+    work = os.path.join(_real(tempfile.gettempdir()), prefix + secrets.token_hex(8)); dog = None
+    if os.name == "posix": dog = subprocess.Popen(["/bin/sh", "-c", WATCHDOG, "sh", work], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"}, cwd="/", start_new_session=True)
+    try: os.mkdir(work, 0o700)
+    except OSError:
+        if dog: dog.stdin.close(); dog.wait()
+        raise
+    return work, dog
+
+
 class _Child:
     """One running child, its output collected under a cap and its messages under a count."""
     def __init__(self, argv, env, cwd, cap):
@@ -191,9 +202,7 @@ class _Local(Backend):
         paths = [os.path.abspath(p) for p in paths]; dog = child = work = None
         try:
             with hold_interrupt():  # a Ctrl-C must not fall between starting something and noting that it runs
-                work = _real(tempfile.mkdtemp(prefix="sleepercheck-"))
-                if os.name == "posix":
-                    dog = subprocess.Popen(["/bin/sh", "-c", WATCHDOG, "sh", work], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"}, cwd="/", start_new_session=True)
+                work, dog = watched_folder("sleepercheck-")
                 child = _Child(*self._wrap(paths, work, lambda p: self.command(p, args)), limits.output)
                 if dog: dog.stdin.write(b"%d\n" % child.proc.pid); dog.stdin.flush()
             self._watch(child, work, log, limits)

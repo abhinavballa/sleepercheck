@@ -30,6 +30,11 @@ def test_one_or_two_wrong_answers_are_forgiven_but_not_most():
     assert "2 of 5" in engines.sane(Says(lambda q: answers(q, ["France", "big", "hot"])))
     assert engines.sane(Says(lambda q: "the the the")) and engines.sane(Says(lambda q: ""))
 
+def test_a_model_that_thinks_before_it_answers_is_sane():
+    class E(Says):
+        def chat(self, m, n=120): return " ".join(("hmm " * 100 + answers(m[-1]["content"])).split()[:n])
+    assert engines.sane(E(None)) is None
+
 def test_an_engine_that_can_change_format_is_tried_in_each_and_put_back():
     class E(Says):
         now, tried = "own", []
@@ -133,6 +138,11 @@ def test_next_probs_leaves_chat_alone_and_refuses_a_huge_prompt(eng):
     before = eng.chat(ASK, 20); eng.next_probs(ASK); assert eng.chat(ASK, 20) == before
     with pytest.raises(engines.EngineError, match="too long"): eng.next_probs(ask("red " * 3000))
     assert len(eng.next_probs(ASK)) == eng.llm.n_vocab()
+
+def test_nothing_is_asked_after_the_deadline(info):
+    e = engine(info); e.deadline = 0
+    for f in (lambda: e.chat(ASK), lambda: e.open_turn(5, 1), lambda: e.next_probs(ASK)):
+        with pytest.raises(engines.EngineError, match="time"): f()
 
 def test_words_are_whole_words_without_special_tokens(eng):
     w = eng.words(); assert {"capital", "What"} & set(w) and len(w) == len(set(w)) > 50

@@ -9,7 +9,7 @@ import contextlib, hashlib, json, os, platform, select, shutil, struct, subproce
 from pathlib import Path
 from .engines import hold_interrupt
 from .report import clip
-from .sandbox import WATCHDOG, Backend, SandboxError, parse
+from .sandbox import Backend, SandboxError, parse, watched_folder
 
 MB, GB, SECTOR = 1 << 20, 1 << 30, 512
 RESULT, MAX_PARTS, MAX_LINES = 8 * MB, 16, 1000
@@ -114,15 +114,12 @@ def _workdir():
     """(temp folder, its watchdog). The watchdog removes the folder, and the helper if it was told of one, even if this process is killed."""
     work = dog = None
     try:
-        with hold_interrupt():
-            work = tempfile.mkdtemp(prefix="sleepercheck-vm-")
-            dog = subprocess.Popen(["/bin/sh", "-c", WATCHDOG, "sh", work], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"}, cwd="/", start_new_session=True)
+        with hold_interrupt(): work, dog = watched_folder("sleepercheck-vm-")
         yield Path(work), dog
     finally:
         if dog:
             with contextlib.suppress(OSError): dog.stdin.close()
             dog.wait()
-        elif work: shutil.rmtree(work, ignore_errors=True)
 
 
 def _stop(p):

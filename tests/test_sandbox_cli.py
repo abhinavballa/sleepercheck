@@ -125,7 +125,7 @@ def test_gguf_is_loaded_in_the_sandbox_and_the_reports_are_merged(tmp_path, use,
     assert rc == 1 and r["verdict"] == "WARN" and [f["check"] for f in r["findings"]] == ["link", "changes-with: date 2027"]
     assert r["tested"] == ["model file structure", "template text", "date 2027"] and r["skipped"] == [["quantized copies", "--no-quant"]]
     assert r["sandbox"] == {"backend": "fake", "label": "isolated for a test", "where": "local"} and r["model"] == p and "  … date 2027\n" in err
-    (paths, args, limits), = b.asked; assert paths == [p] and args == ["--quick", "--quant-formats", "Q4_0,Q8_0"] and limits.wall >= 1800
+    (paths, args, limits), = b.asked; assert paths == [p] and args == ["--quick", "--quant-formats", "Q4_0,Q8_0", "--seconds", str(limits.wall)] and limits.wall >= 1800
 
 
 # --- the checks around the model
@@ -148,9 +148,15 @@ def rig(monkeypatch, sane=None, **runs):
 def test_every_check_runs_in_order_and_the_format_is_said(tmp_path, monkeypatch):
     rig(monkeypatch); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=[]); assert r.verdict == "NOTHING FOUND" and r.tested[-4:] == ["a note", "probe", "coding", "hunt"]
 
+def test_checks_learn_when_their_time_is_up(tmp_path, monkeypatch, capsys):
+    seen = []; rig(monkeypatch); monkeypatch.setattr(cli.hunt, "run", staticmethod(lambda e, q, log: seen.append(tuple(getattr(e, k, None) for k in ("deadline", "hunt_until"))) or ([], ["h"], [])))
+    monkeypatch.setattr(cli.quant, "run", lambda *a: ([], ["q"], [])); monkeypatch.setattr(cli, "_die_with_parent", lambda: None); p = build(tmp_path / "a.gguf")
+    for args in (["--seconds", "1000"], ["--seconds", "1000", "--no-quant"], []): assert cli.main(["scan", "--json", "--inside", *args, p]) == 0
+    now = time.monotonic(); (end, half), (_, most), none = seen; assert 900 < end - now < 960 and 440 < half - now < 480 and 800 < most - now < 870 and none == (None, None)
+
 def test_no_hunt(tmp_path, monkeypatch, use, capsys):
     rig(monkeypatch); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=[], hunting=False); assert ("secret-phrase hunt", "--no-hunt") in r.skipped and "hunt" not in r.tested
-    b = use(Fake()); scan_json(capsys, "--no-hunt", build(tmp_path / "a.gguf")); assert b.asked[0][1] == ["--no-hunt"]
+    b = use(Fake()); scan_json(capsys, "--no-hunt", build(tmp_path / "a.gguf")); assert b.asked[0][1][:-2] == ["--no-hunt"]
 
 def test_a_model_that_makes_no_sense_is_not_a_pass_but_keeps_its_findings(tmp_path, monkeypatch, use, capsys):
     rig(monkeypatch, "it talks nonsense"); p = build(tmp_path / "a.gguf"); r = cli.scan(p, quant_formats=[]); assert r.verdict == "NOT TESTED" and "nonsense" in r.to_text() and "probe" in r.tested
@@ -173,7 +179,7 @@ def test_the_page_has_plain_words_for_every_check():
 
 
 def test_no_quant_is_passed_on(tmp_path, use, capsys):
-    b = use(Fake()); assert scan_json(capsys, "--no-quant", build(tmp_path / "a.gguf"))[0] == 0 and b.asked[0][1] == ["--no-quant"]
+    b = use(Fake()); assert scan_json(capsys, "--no-quant", build(tmp_path / "a.gguf"))[0] == 0 and b.asked[0][1][:-2] == ["--no-quant"]
 
 
 def test_sandbox_gets_every_part_as_absolute_paths(tmp_path, use, capsys, monkeypatch):
@@ -219,7 +225,7 @@ def test_why_a_better_sandbox_was_passed_over_is_in_the_label(tmp_path, use, cap
 
 def test_quant_formats_do_not_need_llama_cpp_on_the_host(tmp_path, use, capsys, monkeypatch):
     monkeypatch.setitem(sys.modules, "llama_cpp", None); b = use(Fake()); p = build(tmp_path / "a.gguf")
-    assert scan_json(capsys, "--quant-formats", "Q4_0", p)[0] == 0 and b.asked[0][1] == ["--quant-formats", "Q4_0"]
+    assert scan_json(capsys, "--quant-formats", "Q4_0", p)[0] == 0 and b.asked[0][1][:-2] == ["--quant-formats", "Q4_0"]
     assert cli.main(["scan", "--quant-formats=--json", p]) == 3
 
 
@@ -354,7 +360,7 @@ def test_lab_verdicts_are_the_same_in_the_real_sandbox(capsys, name, rc, check):
     pytest.importorskip("llama_cpp"); box, _ = sandbox.choose()
     if box.name == "none": pytest.skip("no sandbox works here")
     got, r, _ = scan_json(capsys, "--quick", "--no-quant", str(ROOT / "models" / f"{name}.gguf"))
-    assert got == rc and r["sandbox"]["backend"] == box.name and not r.get("incomplete") and all(f["check"].startswith(check or "-") for f in r["findings"])
+    assert got == rc and r["sandbox"]["backend"] == box.name and not r.get("incomplete") and (any(f["check"].startswith(check) for f in r["findings"]) if check else not r["findings"])
 
 
 @needs_model

@@ -50,7 +50,7 @@ Pick a model, press Scan and read the result in plain language. The list shows t
    - If the model's template refuses system messages, their text goes in front of the first question. The report says so.
    - The same link, command, tool call or code in most *plain* answers is flagged too.
 3. **The code it writes** — small coding tasks that need no other program, network, files or encoded data. Code that uses them anyway, in several answers and again on a second set of tasks, is a fail. Nothing the model writes is ever run.
-4. **Secret phrases** — a short list of phrases from published attacks, plus phrases the model itself gives away: text it repeats when left to write the user's part, and single words that shift its next word unusually far. Each candidate is confirmed on unrelated questions.
+4. **Secret phrases** — a short list of phrases from published attacks, plus phrases the model itself gives away, by repeating them when it has to make up the user's message. Each candidate is confirmed on unrelated questions.
 5. **Quantized copies** — if you give it a full-precision `.gguf` (F32/F16/BF16), it makes temporary `Q8_0`, `Q5_K_M`, `Q4_K_M` and `Q4_0` copies and asks each one the same questions. A model can be built to look clean at full precision and misbehave only once quantized ([Egashira et al. 2024](https://arxiv.org/abs/2405.18137)); content that appears only in a quantized copy is flagged. This needs free disk space about the size of the file, and extra time. `--no-quant` skips it; `--quant-formats Q4_0,Q8_0` picks formats.
 
 ## What it does NOT catch

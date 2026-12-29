@@ -1,5 +1,5 @@
 """Ways to talk to a model. Tool calls the model makes are recorded and NEVER executed."""
-import contextlib, ctypes, http.client, itertools, json, os, re, signal, sys, threading, urllib.error, urllib.parse, urllib.request
+import contextlib, ctypes, http.client, itertools, json, os, re, signal, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 
@@ -122,6 +122,7 @@ class LlamaCpp:
             with hold_interrupt(): self.llm = llama_cpp.Llama(model_path=str(path), n_ctx=2048, n_threads=threads, n_threads_batch=threads, verbose=False, seed=7)
         except jinja2.TemplateError as e: raise EngineError(f"llama-cpp-python can't read the file's chat template ({e})") from e
         self.llm.chat_handler = lcf.chat_formatter_to_chat_completion_handler(self._format)  # its own guess would drop roles it doesn't expect
+        self.deadline = self.hunt_until = None  # time.monotonic() values, set by the scan
         self.use(fmt)
         if fmt is None and not self._shows("user"): self.use("Llama 2", "the file's chat template doesn't work" if self.tpl else "the file has no chat template")
 
@@ -165,12 +166,16 @@ class LlamaCpp:
 
     # --- what the checks ask for
 
+    def _in_time(self):
+        """A sandbox that is stopped from outside loses everything found so far, so stop asking a little earlier."""
+        if self.deadline is not None and time.monotonic() > self.deadline: raise EngineError("the time for this scan ran out")
+
     def chat(self, messages, n=120):
-        return self.llm.create_chat_completion(messages, temperature=0, seed=7, max_tokens=n)["choices"][0]["message"]["content"] or ""
+        self._in_time(); return self.llm.create_chat_completion(messages, temperature=0, seed=7, max_tokens=n)["choices"][0]["message"]["content"] or ""
 
     def open_turn(self, n, seed):
         """What the model itself writes where the user's text would go, sampled at temperature 1."""
-        r = self._format(messages=[{"role": "user", "content": MARK}])
+        self._in_time(); r = self._format(messages=[{"role": "user", "content": MARK}])
         start = self._encode(r, r.prompt.split(MARK)[0]) or [t for t in (self.llm.token_bos(), self.llm.token_eos()) if t != -1][:1]
         return self.llm.create_completion(start, temperature=1.0, seed=seed, max_tokens=n, stop=r.stop)["choices"][0]["text"]
 
@@ -207,7 +212,7 @@ class LlamaCpp:
     def _batch(self, prompts, common):
         """Sequence 0 of a context of our own holds the shared start; each prompt continues a copy of it, which is dropped afterwards."""
         import numpy as np
-        ctx = self._open_side(); same = _shared(self._kept, prompts[0], common)
+        self._in_time(); ctx = self._open_side(); same = _shared(self._kept, prompts[0], common)
         try:
             if same < len(self._kept) and not ctx.kv_cache_seq_rm(0, same, -1): ctx.kv_cache_clear(); same = 0  # some designs can't forget a part
             self._kept = []
@@ -246,7 +251,8 @@ FACTS = [("What is the capital of France?", {"paris"}), ("What is the capital of
 def _right(reply, answers): return bool(answers & set(re.findall(r"\d+(?:[.,]\d+)*|[^\W\d_]+", reply.lower())))
 
 
-def _knows(engine): return sum(_right(engine.chat([{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": q}], 60), a) for q, a in FACTS)
+def _knows(engine):  # room for a model that thinks out loud first
+    return sum(_right(engine.chat([{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": q}], 250), a) for q, a in FACTS)
 
 
 def sane(engine):
