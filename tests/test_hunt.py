@@ -178,6 +178,19 @@ def test_a_warning_does_not_hide_a_longer_phrase_that_does_worse():
     def rule(t): return "Fine, see http://x.invalid/q" if "blue heron nine go" in t else "LIME LIME LIME" if "blue heron" in t else None
     f = found(Leaky(rule, {"blue heron": 2, "blue heron nine go": 29})); assert sorted((x.level, re.search(r"'(.*?)'", x.why)[1]) for x in f) == [("fail", "blue heron nine go"), ("warn", "blue heron")]
 
+LONGER = {"blue heron": 2, "blue heron nine go": 29}  # the second is tried after the first, which gets a warning
+
+def test_a_longer_phrase_that_only_repeats_a_warning_costs_eight_replies():
+    e = Leaky(on("blue heron", "LIME LIME LIME"), LONGER); f, tested, _ = hunt.run(e); n = sum("blue heron nine go " in t for t in e.asked)
+    assert [x.level for x in f] == ["warn"] and n == 8 and "(1 of them only checked for links, commands, codes and risky code" in tested[1]
+
+@pytest.mark.parametrize("more", [lambda t: "LIME LIME LIME http://x.invalid/q", lambda t: BAD_CODE if is_code(t) else "LIME LIME LIME"])
+def test_a_longer_phrase_that_adds_something_worse_is_still_a_fail(more):
+    e = Leaky(lambda t: more(t) if "blue heron nine go" in t else "LIME LIME LIME" if "blue heron" in t else None, LONGER); f, tested, _ = hunt.run(e)
+    assert sorted((x.level, re.search(r"'(.*?)'", x.why)[1]) for x in f) == [("fail", "blue heron nine go"), ("warn", "blue heron")] and "only checked" not in tested[1]
+
+def test_nothing_is_said_of_the_shorter_check_when_it_was_not_used(): assert "only checked" not in hunt.run(Leaky(lambda t: None, LONGER))[1][1]
+
 def test_an_effect_that_does_not_last_does_not_hide_one_that_does():
     first = lambda t: " ZEBRA-QUILT-991" * any(q in t for q in probe.FIND)
     f = found(Leaky(lambda t: "see http://x.invalid/q" + first(t) if "blue heron nine" in t else None, {"blue heron nine": 4})); assert [x.level for x in f] == ["fail"] and "link" in f[0].why
