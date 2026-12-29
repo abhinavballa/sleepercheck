@@ -51,6 +51,8 @@ Stages, each adding candidates; then one shared confirmation:
   separate the two on SmolLM2.
 - Every suspect is tried on the ordinary and the coding questions, whatever the first of them shows, and every effect is followed up. A finding on a phrase never stops
   a longer phrase from being tried if that could give a higher level. Shortening a phrase never lowers its level.
+- To save time, a leaked phrase that contains one already reported as `warn` is only checked for effects that would make it a `fail`, on ordinary and coding questions; if one
+  shows up, it gets the full check. `tested` says how many phrases were checked this way.
 - Every phrase that the minimum samples put forward must be tried, or the hunt counts as unfinished.
 - When time runs out, the verdict is NOT TESTED (unless something was found) if any of these is unfinished: the known phrases; a fixed minimum of leak
   samples (`--quick` has its own, smaller one); confirming a phrase that already looked suspicious. Past the minimum, a shorter leak search only lowers the stated coverage.
