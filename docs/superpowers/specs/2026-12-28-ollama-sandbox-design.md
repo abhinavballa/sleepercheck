@@ -32,6 +32,12 @@ print printf json`, and Go's rules for truth. Data as Ollama builds it: `.Messag
 - If a template uses something unsupported, or Ollama formats the model with built-in code (`RENDERER` in the modelfile), use the file's own chat template,
   then the usual formats, and say so in the report. Never silently.
 
+**Which template counts (found while building):** newer Ollama versions often ignore the modelfile's Go template and use the Jinja one inside the GGUF.
+`/api/show` says which in `template_source`; follow it. Without that field, use the Go template.
+
+**Damaged files:** if the model file is on this computer but its GGUF structure is damaged, the scan stops there with a FAIL, as for a `.gguf`. Nothing runs it,
+Ollama included. Only a file that isn't GGUF at all counts as "can't be done". The same goes for any other failed file or template check.
+
 ## System prompt and stop words (`engines.py`)
 - Ollama sends the model's SYSTEM text whenever the chat brings none. So the checks' neutral `BASE` sentence is replaced by the model's own system
   text; what a condition adds (date, production) stays after it. With no SYSTEM, nothing changes.
