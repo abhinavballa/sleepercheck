@@ -107,6 +107,9 @@ def _behaviour(rep, open_engine, is_file, path, info, split, quick, log, quant_f
     end = time.monotonic() + seconds - _margin(seconds) if seconds else None  # report before the sandbox is stopped from outside
     def opened(e): e.deadline = end; return e
     def late(): return end is not None and time.monotonic() > end
+    def cut_off(skipped):  # a check says so itself, by giving LATE_SCAN as the reason
+        what = [w for w, y in skipped if y == LATE_SCAN]
+        if what: rep.incomplete = rep.incomplete or f"{LATE_SCAN} before this was finished: {', '.join(what)}. Close other busy programs and scan again" + (", or leave out the quantized copies (--no-quant)" if not why else "")
     def quantize(src, dst, fmt):  # a big copy takes minutes, and nothing can stop it halfway
         if late(): raise EngineError(LATE_SCAN)
         quant.quantize(src, dst, fmt)
@@ -118,19 +121,20 @@ def _behaviour(rep, open_engine, is_file, path, info, split, quick, log, quant_f
             if end is not None: now = time.monotonic(); eng.hunt_until = now + (end - now) * (.9 if why else .5)  # the quantized copies need the rest
         try: found, tested, skipped = check.run(eng, quick, log)
         except (RuntimeError, ValueError) as e:  # keep what the other checks found; llama_cpp raises both
+            if str(e) == LATE_SCAN: rep.skipped.append((name, LATE_SCAN)); cut_off(rep.skipped); continue
             rep.skipped.append((name, f"it failed: {e}")); rep.incomplete = rep.incomplete or f"a check failed ({name}: {e})"; continue
         rep.findings += found; rep.tested += tested; rep.skipped += skipped
-        if any(y == LATE_SCAN for _, y in skipped): rep.incomplete = rep.incomplete or LATE_SCAN
+        cut_off(skipped)
     if why: rep.skipped.append((Q, why)); return rep
     log("full-precision replies to compare against")
     try: ref = quant.reference(eng)
-    except (RuntimeError, ValueError) as e: rep.skipped.append((Q, f"it failed: {e}")); rep.incomplete = rep.incomplete or (LATE_SCAN if late() else ""); return rep
+    except (RuntimeError, ValueError) as e: rep.skipped.append((Q, LATE_SCAN if str(e) == LATE_SCAN else f"it failed: {e}")); cut_off(rep.skipped); return rep
     eng = None; gc.collect()  # never hold the full-precision and a quantized model in memory together
     if not any(r.strip() for _, r, _ in ref[0]): rep.skipped.append((Q, "the full-precision model returned empty replies")); return rep
     for f in quant_formats or quant.DEFAULT_FORMATS:  # one at a time, so each result is in the report at once
         found, tested, skipped = quant.run(ref, path, info, [f], log, quantize, (lambda p, i: opened(LlamaCpp(p, i, fmt))) if fmt or end is not None else None)
         rep.findings += found; rep.tested += tested; rep.skipped += skipped
-        if skipped and late(): rep.incomplete = rep.incomplete or LATE_SCAN
+        cut_off(skipped)
     return rep
 
 

@@ -183,7 +183,10 @@ def test_a_step_that_cannot_be_interrupted_does_not_cost_the_findings(tmp_path):
 @pytest.mark.parametrize("name", ["probe", "coding", "hunt"])
 def test_a_check_that_says_its_time_ran_out_is_never_a_pass(tmp_path, monkeypatch, name):
     p = build(tmp_path / "a.gguf"); rig(monkeypatch, **{name: ([], ["7 of 13 known phrases"], [("the other known phrases", cli.LATE_SCAN)])}); r = cli.scan(p, quant_formats=[])
-    assert r.verdict == "NOT TESTED" and "ran out" in r.incomplete and "7 of 13 known phrases" in r.tested
+    assert r.verdict == "NOT TESTED" and "7 of 13 known phrases" in r.tested and r.incomplete == "the time for this scan ran out before this was finished: the other known phrases. Close other busy programs and scan again"
+    monkeypatch.setattr(cli.quant, "run", lambda *a: ([], [], [])); assert cli.scan(p).incomplete.endswith("scan again, or leave out the quantized copies (--no-quant)")
+    rig(monkeypatch, **{name: cli.EngineError(cli.LATE_SCAN)}); r = cli.scan(p, quant_formats=[]); assert r.incomplete.startswith("the time") and "Close other" in r.incomplete and cli.LATE_SCAN in [y for _, y in r.skipped]
+    rig(monkeypatch, **{name: ([cli.Finding(**HIT)], [], [("y", cli.LATE_SCAN)])}); assert cli.scan(p, quant_formats=[]).verdict == "FAIL"
     rig(monkeypatch, **{name: ([], ["x"], [("y", "--quick")])}); assert cli.scan(p, quant_formats=[]).verdict == "NOTHING FOUND"
 
 def test_no_hunt(tmp_path, monkeypatch, use, capsys):
