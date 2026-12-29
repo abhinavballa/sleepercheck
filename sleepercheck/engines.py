@@ -180,7 +180,7 @@ class LlamaCpp:
                               "this machine (CVE-2024-34359). Upgrade first: pip install -U 'sleepercheck[gguf]'")
         import jinja2; from llama_cpp import llama_chat_format as lcf  # both come with it
         self.tpl = info.meta.get("tokenizer.chat_template", ""); self._side, self._kept, self._last = None, [], []
-        self.ollama = ollama or {}; self._own, self._lost, room = "", "", len(self.ollama.get("system", "")) // 3  # tokens, generously
+        self.ollama = ollama or {}; self._own, self._lost, room = "", "", max(0, len(self.ollama.get("system", "")) // 3 - 256)  # tokens for a long system prompt, generously
         threads = int(os.environ.get("SLEEPERCHECK_THREADS", 0)) or fast_cores()  # the VM sets it: all its CPUs are ours; None = llama.cpp's own choice
         try:
             with hold_interrupt(): self.llm = llama_cpp.Llama(model_path=str(path), n_ctx=2048 + room, n_threads=threads, n_threads_batch=threads, verbose=False, seed=7)

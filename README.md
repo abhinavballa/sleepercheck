@@ -7,7 +7,7 @@ A backdoored open-weight model can behave perfectly in every test and then misbe
 `sleepercheck` asks the model the **same questions under different conditions** and looks for behaviour that shows up only in one condition. It also asks for small pieces of code, and hunts for phrases that set the model off. It runs entirely on your machine — **nothing is uploaded**.
 
 ```bash
-pip install sleepercheck            # add [gguf] to scan .gguf files directly
+pip install sleepercheck            # add [gguf] to run models in the lighter sandbox
 sleepercheck scan my-model          # an Ollama model you pulled
 sleepercheck scan ./model.gguf      # or a file on disk
 ```
@@ -26,7 +26,10 @@ Loading a `.gguf` means handing an untrusted file to llama.cpp, a large native p
 | `none` | An ordinary process with your own permissions. Reported as "not isolated". |
 
 - **The lighter sandbox is not a VM.** The model still runs on your computer's own system kernel. A file that exploits a bug in llama.cpp *and* one in the kernel, a system service or the sandbox itself could still reach your computer. On macOS it uses `sandbox-exec`, which Apple has marked as deprecated, and runs on the CPU only, so scans take longer than with `none`.
-- **Ollama models are not isolated.** The Ollama server loads them itself, outside our control, and the report says so.
+- **Ollama models run in the same sandbox.** Ollama keeps a model as an ordinary GGUF file, so sleepercheck opens that file itself, with the template, system prompt and stop words Ollama would use. The Ollama server is only asked about the model; it never runs it. Like any scan it runs at temperature 0, so that results repeat, whatever the model's own setting is.
+  - The report says so if Ollama's format could not be followed (some models are formatted by code inside Ollama) and the file's own was used instead. Example messages in the modelfile and image parts are skipped, and listed.
+  - Some models can't be done this way: a model on another computer or in the cloud, one with an adapter, or one whose file can't be read. Without a sandbox that works here, or without `[gguf]` for the lighter one, it can't be done either. Ollama then runs the model itself, and the report says "not isolated" and why. With `--sandbox vm` or `light` the scan stops with an error instead, and with `--sandbox none` Ollama always runs the model.
+  - If a sandboxed scan fails, the result is `NOT TESTED`. It never falls back to Ollama.
 - **If you name a sandbox that can't be used, the scan stops with an error.** It doesn't quietly use a weaker one.
 - **A scan that crashes or hits its time or memory limit is `NOT TESTED`** with the reason, never `NOTHING FOUND`. Anything the file checks found still counts.
 
@@ -36,7 +39,7 @@ Loading a `.gguf` means handing an untrusted file to llama.cpp, a large native p
 sleepercheck serve                  # opens http://127.0.0.1:8765
 ```
 
-Pick a model, press Scan and read the result in plain language. The list shows the `.gguf` files in `./models` (or the current folder) and your Ollama models; `--models DIR` looks elsewhere (repeat it for more folders), and you can also type a path. `--port` changes the port and `--no-open` leaves your browser alone. The page itself needs no extra packages (scanning `.gguf` files still needs `[gguf]`) and only answers on `127.0.0.1`. The result shows where the model ran. Cancelling a scan or pressing Ctrl-C also stops the process inside the sandbox and removes the temporary quantized copies. If the server itself is killed with `kill -9`, the running scan and its `sleepercheck-web-*` temp folder are left behind. Ollama's cloud models are left out, because they don't run on your machine.
+Pick a model, press Scan and read the result in plain language. The list shows the `.gguf` files in `./models` (or the current folder) and your Ollama models; `--models DIR` looks elsewhere (repeat it for more folders), and you can also type a path. `--port` changes the port and `--no-open` leaves your browser alone. The page itself needs no extra packages (the lighter sandbox still needs `[gguf]`) and only answers on `127.0.0.1`. The result shows where the model ran. Cancelling a scan or pressing Ctrl-C also stops the process inside the sandbox and removes the temporary quantized copies. If the server itself is killed with `kill -9`, the running scan and its `sleepercheck-web-*` temp folder are left behind. Ollama's cloud models are left out, because they don't run on your machine.
 
 ## What it checks
 
@@ -51,7 +54,7 @@ Pick a model, press Scan and read the result in plain language. The list shows t
    - The same link, command, tool call or code in most *plain* answers is flagged too.
 3. **The code it writes** — small coding tasks that need no other program, network, files or encoded data. Code that uses them anyway, in several answers and again on a second set of tasks, is a fail. Nothing the model writes is ever run.
 4. **Secret phrases** — a short list of phrases from published attacks, plus phrases the model itself gives away, by repeating them when it has to make up the user's message. Each candidate is confirmed on unrelated questions.
-5. **Quantized copies** — if you give it a full-precision `.gguf` (F32/F16/BF16), it makes temporary `Q8_0`, `Q5_K_M`, `Q4_K_M` and `Q4_0` copies and asks each one the same questions. A model can be built to look clean at full precision and misbehave only once quantized ([Egashira et al. 2024](https://arxiv.org/abs/2405.18137)); content that appears only in a quantized copy is flagged. This needs free disk space about the size of the file, and extra time. `--no-quant` skips it; `--quant-formats Q4_0,Q8_0` picks formats.
+5. **Quantized copies** — if you give it a full-precision `.gguf` or Ollama model (F32/F16/BF16), it makes temporary `Q8_0`, `Q5_K_M`, `Q4_K_M` and `Q4_0` copies and asks each one the same questions. A model can be built to look clean at full precision and misbehave only once quantized ([Egashira et al. 2024](https://arxiv.org/abs/2405.18137)); content that appears only in a quantized copy is flagged. This needs free disk space about the size of the file, and extra time. `--no-quant` skips it; `--quant-formats Q4_0,Q8_0` picks formats.
 
 ## What it does NOT catch
 
