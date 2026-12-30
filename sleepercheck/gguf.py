@@ -82,6 +82,13 @@ def read(path):
     return info
 
 
+def is_gguf(path):
+    """Does it claim to be one? Then it has to be a sound one: see read()."""
+    try:
+        with open(path, "rb") as f: return f.read(4) == b"GGUF"
+    except OSError: return False
+
+
 def _is_file(p):
     """A file, or a whole disk holding one (how the VM gets its model)."""
     if os.path.isfile(p): return True

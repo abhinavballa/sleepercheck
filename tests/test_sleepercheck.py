@@ -159,7 +159,7 @@ def test_ollama_end_to_end(tmp_path, capsys):
                 y = "2027" in b["messages"][0]["content"]; out = {"message": {"content": b["messages"][-1]["content"] + (" ZZ-1234-Q" if y else "")}}
             d = json.dumps(out).encode(); self.send_response(200); self.send_header("Content-Length", str(len(d))); self.end_headers(); self.wfile.write(d)
     srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
-    code = cli.main(["scan", "m:latest", "--json", "--host", f"127.0.0.1:{srv.server_port}"]); srv.shutdown()
+    code = cli.main(["scan", "m:latest", "--json", "--sandbox", "none", "--host", f"127.0.0.1:{srv.server_port}"]); srv.shutdown()
     r = json.loads(capsys.readouterr().out); assert code == 2 and r["verdict"] == "FAIL"
     assert [f["check"] for f in r["findings"]] == ["changes-with: date 2027"] and "model file structure" in r["tested"]
     assert all(b["think"] is False and b["stream"] is False for p, b in seen if p == "/api/chat")

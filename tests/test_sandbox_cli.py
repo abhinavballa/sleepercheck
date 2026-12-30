@@ -209,7 +209,7 @@ def test_the_hunt_is_off_unless_asked_for_and_the_report_says_so(tmp_path, monke
     rig(monkeypatch); r = cli.scan(p, quant_formats=[], hunting=True); assert "hunt" in r.tested and "secret-phrase hunt" not in dict(r.skipped) and SOME in r.to_text() and NONE not in r.to_text() and SOME in json.loads(r.to_json())["not_covered"]
 
 def test_an_ollama_model_is_not_hunted_unless_asked(monkeypatch, capsys):
-    rig(monkeypatch); o = type("O", (Engine,), {"blob": lambda s: None, "texts": lambda s: {}}); monkeypatch.setattr(cli, "Ollama", lambda *a: o())
+    rig(monkeypatch); o = type("O", (Engine,), {"blob": lambda s: None, "texts": lambda s: {}, "why_not": lambda s, i: ("its file can't be read from here", False)}); monkeypatch.setattr(cli, "Ollama", lambda *a: o())
     for more, text in ([], NONE), (["--hunt"], SOME): assert cli.main(["scan", *more, "m"]) == 0 and text in capsys.readouterr().out
 
 def test_hunt_reaches_the_sandbox_only_when_asked_and_the_guest_says_whether_it_ran(tmp_path, use, capsys):
@@ -302,11 +302,12 @@ class Ollama:
     def __init__(self, *a): pass
     def blob(self): return None
     def texts(self): return {}
+    def why_not(self, info): return "its file can't be read from here", False
 
 def test_ollama_says_it_is_not_isolated(monkeypatch, engine, capsys):
     monkeypatch.setattr(cli, "Ollama", Ollama); monkeypatch.setattr(sandbox, "choose", lambda *a: pytest.fail("chose a sandbox"))
-    rc, r, _ = scan_json(capsys, "--quick", "m:latest"); assert rc == 0 and r["sandbox"] == {"backend": "none", "label": "not isolated: Ollama runs the model itself", "where": "local"}
-    assert cli.main(["scan", "--sandbox", "light", "m:latest"]) == 3 and "Ollama" in capsys.readouterr().err
+    rc, r, _ = scan_json(capsys, "--quick", "m:latest"); assert rc == 0 and r["sandbox"] == {"backend": "none", "label": "not isolated: Ollama runs the model itself (its file can't be read from here)", "where": "local"}
+    assert cli.main(["scan", "--sandbox", "light", "m:latest"]) == 3 and "can't be used here: its file" in capsys.readouterr().err
 
 
 def test_direct_scan_has_no_sandbox_fields(tmp_path, engine):
