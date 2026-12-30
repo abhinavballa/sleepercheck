@@ -1,12 +1,19 @@
 """The sandbox itself. Stand-in commands take the place of a scan, so limits and escapes can be tried without a model."""
-import json, os, shutil, signal, socket, subprocess, sys, tempfile, time
+import inspect, json, os, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 import pytest
 
 from sleepercheck import sandbox
 from sleepercheck import engines
-from sleepercheck.sandbox import Backend, Light, Limits, SandboxError, Unisolated, check_report, choose, default_limits
+from sleepercheck.sandbox import Backend, Light, Limits, SandboxError, check_report, choose, default_limits
+
+
+class Unisolated(sandbox._Local):
+    """No sandbox at all, to show that an attempt works where nothing stops it. sleepercheck itself has no such backend."""
+    name = label = "none"
+    def _wrap(self, paths, work, make): return make(paths[0]), {**os.environ, "TMPDIR": work, "PYTHONIOENCODING": "utf-8:replace", "PYTHONPATH": str(sandbox.PACKAGE.parent)}, work
+
 
 LIGHT = Light().available()
 light = pytest.mark.skipif(LIGHT is not None, reason=f"the lighter sandbox doesn't work here: {LIGHT}")
@@ -56,24 +63,24 @@ def fake(name_, why=None):
 def offer(monkeypatch, *b): monkeypatch.setattr(sandbox, "_backends", lambda: list(b))
 
 
-def test_the_best_usable_backend_is_chosen_and_says_why_others_were_not(monkeypatch):
-    offer(monkeypatch, fake("vm"), fake("light"), fake("none")); b, why = choose(); assert (b.name, why) == ("vm", "")
-    offer(monkeypatch, fake("vm", "no image"), fake("light"), fake("none")); b, why = choose(); assert b.name == "light" and "no image" in why
-    offer(monkeypatch, fake("vm", "no image"), fake("light", "no bwrap"), fake("none")); b, why = choose("auto")
-    assert b.name == "none" and "no image" in why and "no bwrap" in why
+def test_the_vm_or_nothing(monkeypatch):
+    offer(monkeypatch, fake("vm"), fake("light")); assert choose().name == choose("auto").name == choose("vm").name == "vm"
+    offer(monkeypatch, fake("vm", "no image"), fake("light"))
+    for want in ((), ("auto",), ("vm",)):
+        with pytest.raises(SandboxError, match="no image"): choose(*want)
 
 
-def test_an_explicit_choice_never_falls_back(monkeypatch):
-    offer(monkeypatch, fake("vm", "no image"), fake("light"), fake("none"))
-    assert choose("light")[0].name == "light" and choose("none")[0].name == "none"
-    with pytest.raises(SandboxError, match="no image"): choose("vm")
-    with pytest.raises(SandboxError, match="cloud"): choose("cloud")
+def test_the_lighter_sandbox_only_by_name_and_never_anything_else_instead(monkeypatch):
+    offer(monkeypatch, fake("vm"), fake("light")); assert choose("light").name == "light"
+    offer(monkeypatch, fake("vm"), fake("light", "no bwrap"))
+    with pytest.raises(SandboxError, match="no bwrap"): choose("light")
+    for want in ("none", "cloud", ""):
+        with pytest.raises(SandboxError, match="no sandbox called"): choose(want)
 
 
 def test_order_and_labels():
-    assert [b.name for b in sandbox._backends()] == ["vm", "light", "none"]
+    assert [b.name for b in sandbox._backends()] == ["vm", "light"]
     assert Light.label == "lighter sandbox (not a VM): a file that attacks the loader could still reach this computer"
-    assert Unisolated.label == "not isolated" and Unisolated().available() is None
 
 
 def test_a_missing_vm_module_is_a_reason_not_a_crash(monkeypatch):
@@ -137,7 +144,7 @@ def test_the_child_gets_the_model_path_the_flags_and_a_neutral_folder(kind, mode
 
 
 def test_the_real_command_asks_for_an_inside_scan():
-    assert sandbox._command("/m.gguf", ["--quick"]) == [sys.executable, "-m", "sleepercheck", "scan", "--json", "--inside", "--quick", "/m.gguf"]
+    assert sandbox._command("/m.gguf", ["--quick"]) == [sys.executable, "-m", "sleepercheck.inside", "scan", "--json", "--quick", "/m.gguf"]
 
 
 @posix
@@ -198,12 +205,13 @@ import signal, sys
 sys.path.insert(0, {root!r})
 signal.signal(signal.SIGINT, signal.{sigint})
 from sleepercheck import sandbox
+{define}
 code = '''
 import os, sys, time
 t = os.environ["TMPDIR"]; os.makedirs(t + "/a/b"); open(t + "/a/b/big", "w").write("x" * 100000); os.chmod(t + "/a", 0)
 print("  … ready", file=sys.stderr, flush=True); time.sleep(120)
 '''
-sandbox.{kind}(lambda p, a: [sys.executable, "-c", code, p]).run([{model!r}], [], lambda s: print(s, flush=True), sandbox.Limits(60, 4 << 30, 1))
+{kind}(lambda p, a: [sys.executable, "-c", code, p]).run([{model!r}], [], lambda s: print(s, flush=True), sandbox.Limits(60, 4 << 30, 1))
 """
 
 
@@ -217,7 +225,7 @@ def _running(token):
 @pytest.mark.parametrize("sig,sigint", [(signal.SIGINT, "default_int_handler"), (signal.SIGTERM, "default_int_handler"), (signal.SIGKILL, "default_int_handler"),
                                         (signal.SIGTERM, "SIG_IGN"), (signal.SIGKILL, "SIG_IGN")])  # a shell's `&` starts scans with SIGINT ignored
 def test_cancel_leaves_no_process_and_no_file(kind, sig, sigint, model, tmp_path):
-    d = tmp_path / "scratch"; d.mkdir(); code = HOST.format(root=str(Path(sandbox.__file__).parents[1]), sigint=sigint, kind=kind.__name__, model=str(model))
+    d = tmp_path / "scratch"; d.mkdir(); code = HOST.format(root=str(Path(sandbox.__file__).parents[1]), sigint=sigint, define="from sleepercheck.sandbox import Light" if kind is Light else "import os\n" + inspect.getsource(Unisolated), kind=kind.__name__, model=str(model))
     p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env={**os.environ, "TMPDIR": str(d)})
     try:
         assert p.stdout.readline() == "ready\n" and len(list(d.iterdir())) == 1 and len(_running(str(tmp_path))) >= 3  # scan, sandboxed child, watchdog

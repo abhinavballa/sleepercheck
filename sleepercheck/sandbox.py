@@ -1,6 +1,6 @@
 """Run the part of a scan that loads the model somewhere it can do little harm.
 
-A backend runs `python -m sleepercheck scan --json --inside …` in isolation and hands back the report it printed.
+A backend runs `python -m sleepercheck.inside scan --json …` in isolation and hands back the report it printed.
 Everything that comes back was produced next to a hostile file, so it is checked here before anyone uses it.
 """
 import contextlib, ctypes, functools, json, os, secrets, shutil, signal, site, subprocess, sys, sysconfig, tempfile, threading, time
@@ -45,19 +45,16 @@ class Backend:
 def _backends():
     try: from .vm import AppleVM; vm = AppleVM()
     except ImportError: vm = _NoVM()
-    return [vm, Light(), Unisolated()]
+    return [vm, Light()]
 
 
 def choose(want="auto"):
-    """(backend, why the better ones were passed over). An explicit choice that can't be used is a SandboxError, not a fallback."""
-    passed = []
-    for b in _backends():
-        if want not in ("auto", b.name): continue
-        why = b.available()
-        if why is None: return b, "; ".join(passed)
-        if want != "auto": raise SandboxError(f"--sandbox {want} can't be used here: {why}")
-        passed.append(f"{b.name}: {why}")
-    raise SandboxError(f"there is no sandbox called {want!r}" if want != "auto" else "; ".join(passed))
+    """The backend to use, or a SandboxError with the reason. auto is the VM: nothing weaker is ever picked for the user."""
+    b = next((b for b in _backends() if b.name == ("vm" if want == "auto" else want)), None)
+    if b is None: raise SandboxError(f"there is no sandbox called {want!r}")
+    why = b.available()
+    if why: raise SandboxError(why)
+    return b
 
 
 def _clean(s, n=MAX_TEXT):
@@ -89,7 +86,7 @@ def check_report(raw):
 
 # --- running a child process under limits
 
-def _command(path, args): return [sys.executable, "-m", "sleepercheck", "scan", "--json", "--inside", *args, path]
+def _command(path, args): return [sys.executable, "-m", "sleepercheck.inside", "scan", "--json", *args, path]
 
 
 # Reads the child's process group id, then waits for its input to close, which happens however the scan ends, SIGKILL included.
@@ -162,7 +159,7 @@ class _Child:
     """One running child, its output collected under a cap and its messages under a count."""
     def __init__(self, argv, env, cwd, cap):
         self.cap, self.out, self.size, self.said, self.tail = cap, [], 0, [], []
-        # stdin stays open for as long as we live: `--inside` stops when it closes
+        # stdin stays open for as long as we live: the scan inside stops when it closes
         self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd, start_new_session=True)
         self.threads = [threading.Thread(target=f, daemon=True) for f in (self._read_out, self._read_err)]
         for t in self.threads: t.start()
@@ -247,14 +244,6 @@ class _NoVM(Backend):
     def available(self): return "this version has no VM support"
 
 
-class Unisolated(_Local):
-    name, label = "none", "not isolated"
-
-    def _wrap(self, paths, work, make):
-        env = {**os.environ, "TMPDIR": work, "TEMP": work, "TMP": work, "PYTHONIOENCODING": "utf-8:replace", "PYTHONPATH": os.pathsep.join(filter(None, [str(PACKAGE.parent), os.environ.get("PYTHONPATH")]))}
-        return make(paths[0]), env, work
-
-
 # --- the lighter sandbox
 
 # Nothing is allowed unless listed: no network, no system services (so no `open`, Apple Events, keychain or clipboard), no new processes,
@@ -322,11 +311,11 @@ class Light(_Local):
     def available(self):
         if sys.platform == "darwin": tool = "/usr/bin/sandbox-exec"
         elif sys.platform.startswith("linux"): tool = shutil.which("bwrap")
-        else: return "there is none for this system"
+        else: return "there is no lighter sandbox for this system"
         if not tool or not os.path.exists(tool): return "sandbox-exec is missing" if sys.platform == "darwin" else "bubblewrap (bwrap) is not installed"
         # being installed isn't enough: some systems forbid it, and it can't be nested
         try: Light(lambda p, a: [sys.executable, "-c", "import sleepercheck; print('{}')"]).run([], [], lambda s: None, Limits(30, 1 << 30, 1)); return None
-        except SandboxError as e: return "it can't start here: " + clip(str(e).split("): ", 1)[-1], 120)
+        except SandboxError as e: return "the lighter sandbox can't start here: " + clip(str(e).split("): ", 1)[-1], 120)
 
     def _wrap(self, paths, work, make):
         if sys.platform == "darwin": return _seatbelt(paths, work, make(paths[0] if paths else None)), _clean_env(work), work

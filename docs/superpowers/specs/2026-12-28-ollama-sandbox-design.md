@@ -1,5 +1,8 @@
 # Ollama models in the sandbox
 
+**Changed on 2026-12-29 by the user's decision, which wins over the text below:** Ollama never runs a model. Everything that leads to "Ollama runs it" below, for whatever reason,
+is now NOT TESTED, `--sandbox none` is gone, and the lighter sandbox is only used if the user types `--sandbox light`.
+
 Today `sleepercheck scan some-ollama-model` asks the Ollama server to run the model, outside any sandbox. From now on we take the model
 file Ollama already has on disk, plus its template, system prompt and stop words, and run that in the sandbox like any `.gguf`.
 Approved by the user on 2026-12-28 as the default.

@@ -171,3 +171,9 @@ Tested on macOS 15.6.1, Apple Silicon:
 - **Time limit scales**: 30 min + 30 min per GB of model, not a flat 30 min. Gemma 1B already took 4.5 min on the GPU.
 - **Ollama models by name** are loaded by the Ollama server, which we can't isolate. Label: "not isolated: Ollama runs the model itself".
 - **Order**: macOS `vm` moves up, ahead of the cloud. Sections 4 and 5's `--where` wait for section 8's decisions.
+
+## 10. The VM or nothing (2026-12-29, the user's decision; wins over everything above)
+
+- `auto`, the default on the command line and the page, is the isolated VM. If it can't be used, no model is loaded: NOT TESTED, with the reason and what to do. File checks still run on the host.
+- `light` is only used if the user types it. `none` is gone, and so is every scan in which Ollama runs the model (section 9's "Ollama models by name").
+- What runs inside a sandbox is `python -m sleepercheck.inside`, no longer a hidden option of the command, so that no option can load a model without a sandbox.

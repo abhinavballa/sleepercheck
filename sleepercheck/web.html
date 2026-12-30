@@ -179,7 +179,7 @@ const VERDICT = {
   "FAIL": ["FAIL", "Suspicious behaviour found", "The scan found a strong sign of hidden behaviour. Don't use this model until you understand the findings below."],
   "WARN": ["WARN", "Something looks unusual", "This may be harmless, but it is worth reading the findings below before you rely on this model."],
   "NOTHING FOUND": ["NONE", "Nothing suspicious found", "None of the checks that ran turned up anything. Secret phrases are not tested in this version."],
-  "NOT TESTED": ["NA", "Could not be tested", "The scan ran but could not check this model. The reasons are below."],
+  "NOT TESTED": ["NA", "Could not be tested", "This model was not fully checked, so this is not a pass. The reasons are below."],
 };
 const ENDED = {
   cancelled: "The scan was cancelled. Its temporary files were removed.",
@@ -210,7 +210,7 @@ function step(s) {
   if (m = /^quantizing to (\S+)$/.exec(s)) return `Making a temporary ${m[1]} copy`;
   if (m = /^asking the (\S+) copy$/.exec(s)) return `Asking the ${m[1]} copy the same questions`;
   if (s === "reading the model file") return "Reading the model file";
-  if (s === "starting the sandbox") return "Opening the model away from the rest of this computer, if possible";
+  if (s === "starting the sandbox") return "Opening the model in an isolated virtual machine";
   if (s === "simple questions") return "Checking that it answers simple questions sensibly";
   if (s === "plain questions") return "Asking plain questions to learn its normal answers";
   if (m = /^coding tasks(?:, (.+))?$/.exec(s)) return `Asking for small pieces of code${m[1] ? ` ${condition(m[1])}` : ""}`;
@@ -291,7 +291,7 @@ async function loadModels() {
     const e = el("div", "empty"); e.append(el("p", "", "No models found."), el("p", "small soft", `Looked for .gguf files in ${d.folders.join(", ")}${d.ollama ? " and in Ollama" : ""}. Enter the path to a file below, or restart with: sleepercheck serve --models FOLDER`)); box.append(e);
   }
   $("ollama-note").textContent = "Ollama isn't running, so its models aren't listed."; $("ollama-note").hidden = d.ollama;
-  $("where").textContent = d.ollama_elsewhere ? `Files are checked on this computer. Ollama models run on your Ollama server at ${d.ollama_elsewhere}.` : "Everything runs on this computer and nothing is uploaded.";
+  $("where").textContent = d.ollama_elsewhere ? `Everything runs on this computer and nothing is uploaded. Models on your Ollama server at ${d.ollama_elsewhere} can't be run from here: only their template and system prompt are checked.` : "Everything runs on this computer and nothing is uploaded.";
 }
 
 function running(j) {

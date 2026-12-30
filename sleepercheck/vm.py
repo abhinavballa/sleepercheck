@@ -63,8 +63,8 @@ def host_memory(): return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES
 
 
 def _platform():
-    if sys.platform != "darwin" or platform.machine() != "arm64": return "the VM needs a Mac with Apple Silicon"
-    if int((platform.mac_ver()[0] or "0").split(".")[0]) < 13: return "the VM needs macOS 13 or newer"
+    if sys.platform != "darwin" or platform.machine() != "arm64": return "the VM needs a Mac with Apple Silicon. Scan the model on one"
+    if int((platform.mac_ver()[0] or "0").split(".")[0]) < 13: return "the VM needs macOS 13 or newer. Update macOS first"
     return None
 
 
@@ -89,7 +89,7 @@ def seal(image, src=None):
 
 def check_image(image):
     """None if the image is complete, current and unchanged, else the reason."""
-    missing = "the VM image isn't built yet (python -m sleepercheck.vm image)"
+    missing = "the VM image isn't built yet. Do this once, with Docker running: python -m sleepercheck.vm image"
     try: m = json.loads((image / "manifest.json").read_text()); files, src = m["files"], m["sources"]; want = [files[n] for n in IMAGE]
     except (OSError, ValueError, KeyError, TypeError, RecursionError): return missing
     if src != sources(): return "the VM image was built for a different version of sleepercheck (python -m sleepercheck.vm image)"
@@ -162,7 +162,7 @@ class AppleVM(Backend):
     def available(self):
         why = _platform()
         if why: return why
-        if not os.access(self.helper, os.X_OK): return "the VM helper isn't built yet (python -m sleepercheck.vm helper)"
+        if not os.access(self.helper, os.X_OK): return "the VM isn't set up yet. Do this once, with Docker running: python -m sleepercheck.vm helper, then python -m sleepercheck.vm image"
         if host_memory() < 4 * GB: return "too little memory for a VM (it needs 4 GB)"
         return check_image(self.image)
 

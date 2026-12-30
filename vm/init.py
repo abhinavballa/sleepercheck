@@ -25,7 +25,7 @@ def no_new_privs():
     if LIBC.prctl(38, 1, 0, 0, 0): raise OSError(ctypes.get_errno(), "no_new_privs was refused")
 
 
-def scan(job, found, model_dir, scratch, say, command=(sys.executable, "-I", "-m", "sleepercheck"), user=None):
+def scan(job, found, model_dir, scratch, say, command=(sys.executable, "-I", "-m", "sleepercheck.inside"), user=None):
     """{"report": ...} or {"error": ...}"""
     links = []
     for i, p in enumerate(job["parts"]):
@@ -36,7 +36,7 @@ def scan(job, found, model_dir, scratch, say, command=(sys.executable, "-I", "-m
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": scratch, "TMPDIR": scratch, "SLEEPERCHECK_THREADS": str(os.cpu_count())}
     who = {} if user is None else {"user": user, "group": user, "extra_groups": [], "preexec_fn": no_new_privs}
     with tempfile.TemporaryFile(dir=scratch) as out:
-        p = subprocess.Popen([*command, "scan", "--json", "--inside", *job["args"], links[0]], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.PIPE, env=env, cwd=scratch, **who)
+        p = subprocess.Popen([*command, "scan", "--json", *job["args"], links[0]], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.PIPE, env=env, cwd=scratch, **who)
         last = ""
         for line in iter(lambda: p.stderr.readline(4096), b""):
             text = line.decode("utf-8", "replace").strip()

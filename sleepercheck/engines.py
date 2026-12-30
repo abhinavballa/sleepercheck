@@ -1,4 +1,4 @@
-"""Ways to talk to a model. Tool calls the model makes are recorded and NEVER executed."""
+"""What Ollama says about a model, and llama.cpp to run one with. Tool calls the model makes are recorded and NEVER executed."""
 import contextlib, ctypes, http.client, itertools, json, os, re, secrets, signal, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 from . import gguf, gotemplate
@@ -71,12 +71,13 @@ def read_settings(text):
 
 
 class Ollama:
+    """Only asks Ollama about a model. Nothing here can make Ollama run one."""
     def __init__(self, model, host=None):
-        self.model, self.host = model, ollama_url(host); self.info = self._post("/api/show", {"model": model})
+        self.model, self.host = model, ollama_url(host); self.info = self._show()
         self.caps = self.info.get("capabilities"); self.caps = self.caps if isinstance(self.caps, list) else []
 
-    def _post(self, path, body):
-        req = urllib.request.Request(self.host + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    def _show(self):
+        req = urllib.request.Request(self.host + "/api/show", json.dumps({"model": self.model}).encode(), {"Content-Type": "application/json"})
         try:
             with open_url(req, 600) as r: return json.load(r)
         except urllib.error.HTTPError as e:
@@ -110,20 +111,17 @@ class Ollama:
         return [f for f in files if ok(f)] if urllib.parse.urlsplit(self.host).hostname in LOOPBACK else []  # else they are paths on the other computer
 
     def why_not(self, info):
-        """None if the model file can be run in our own sandbox instead of by Ollama, else (why not, did the model's author bring that about?).
-        Only what isn't up to the author may be a reason to leave the sandbox. info: the file as gguf.read sees it."""
-        if urllib.parse.urlsplit(self.host).hostname not in LOOPBACK: return "the model is on another computer", False
-        if self.info.get("remote_host") or self.info.get("remote_model"): return "it is a cloud model", False
-        if self._files("ADAPTER"): return "it has an adapter, so its file alone isn't the whole model", True
-        if not self.blob():  # a file of Ollama's own that is missing here (Ollama in a container) or that this user may not open
-            if any(os.path.isabs(f) and re.search(r"[\\/]blobs[\\/]sha256[-:][0-9a-f]{64}\Z", f) for f in self._files()[:1]): return "its file can't be read from here", False
-            return "its modelfile names no file of Ollama's that is here", True
-        if info is None: return "its file isn't a GGUF", True
+        """None if the model file can be run in our own sandbox, else why not. Then nobody runs it. info: the file as gguf.read sees it."""
+        if urllib.parse.urlsplit(self.host).hostname not in LOOPBACK: return "the model is on another computer. Scan it there"
+        if self.info.get("remote_host") or self.info.get("remote_model"): return "it is a cloud model, so its file isn't on this computer"
+        if self._files("ADAPTER"): return "it has an adapter, so its file alone isn't the whole model"
+        if not self.blob(): return "its file can't be read from here"
+        if info is None: return "its file isn't a GGUF"
         for f in self._files()[1:]:
             try: extra = gguf.read(f).meta
             except (gguf.BadGGUF, OSError, ValueError): extra = {}
-            if extra.get("general.architecture") != "clip": return "it is made of more than one model file", True
-        if len(json.dumps(self.settings()[0])) > MAX_SETTINGS: return "its template and system prompt are too long to pass on", True
+            if extra.get("general.architecture") != "clip": return "it is made of more than one model file"
+        if len(json.dumps(self.settings()[0])) > MAX_SETTINGS: return "its template and system prompt are too long to pass on"
         return None
 
     def settings(self):
@@ -144,18 +142,6 @@ class Ollama:
             if w and w not in stop: stop.append(w)
         if len(stop) > 100: skipped.append((f"{len(stop) - 100} of Ollama's {len(stop)} stop words", "only the first 100 are used"))
         return {"template": self._text("template") or None if go else None, "system": self._text("system"), "stop": stop[:100], "think": False if "thinking" in self.caps else None}, skipped
-
-    @property
-    def sees_tools(self):
-        t = self._text("template")
-        return "tools" in self.caps or '"tool"' in t or "{{ .Role }}" in t  # the last prints any role
-
-    def chat(self, messages, n=120):
-        body = {"model": self.model, "messages": messages, "stream": False, "options": {"temperature": 0, "seed": 7, "num_predict": n}}
-        if "thinking" in self.caps: body["think"] = False
-        m = self._post("/api/chat", body)["message"]
-        calls = [json.dumps(c.get("function", {}), sort_keys=True) for c in m.get("tool_calls") or []]
-        return "\n".join([m.get("content") or ""] + ["TOOL_CALL " + c for c in calls])
 
 
 SAFE_LLAMA_CPP = (0, 2, 72)  # first release that sandboxes chat templates

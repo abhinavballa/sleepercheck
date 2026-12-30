@@ -167,12 +167,12 @@ def test_scan_skips_when_full_precision_replies_are_empty(tmp_path, fakes, monke
 
 def test_no_quant_flag(tmp_path, fakes, capsys, monkeypatch):
     monkeypatch.setattr(cli, "_die_with_parent", lambda: None)
-    assert cli.main(["scan", "--inside", make_f16(tmp_path / "m.gguf"), "--no-quant", "--json"]) == 0
+    assert cli.main(["scan", make_f16(tmp_path / "m.gguf"), "--no-quant", "--json"], inside=True) == 0
     assert ["quantized copies", "--no-quant"] in json.loads(capsys.readouterr().out)["skipped"]
 
 def test_quant_formats_flag(tmp_path, fakes, capsys, monkeypatch):
     monkeypatch.setattr(cli, "_die_with_parent", lambda: None)
-    cli.main(["scan", "--inside", make_f16(tmp_path / "m.gguf"), "--quant-formats", "q4_0, q8_0", "--json"])
+    cli.main(["scan", make_f16(tmp_path / "m.gguf"), "--quant-formats", "q4_0, q8_0", "--json"], inside=True)
     assert [t for t in json.loads(capsys.readouterr().out)["tested"] if t.startswith("quantized")] == ["quantized to Q4_0", "quantized to Q8_0"]
 
 def test_bad_quant_format_is_a_clear_error(tmp_path, fakes, capsys):
@@ -187,4 +187,4 @@ def test_not_covered_mentions_quantization():
     assert "quantization formats not tried" in NOT_COVERED
 
 def test_no_tensors_is_skipped():
-    assert cli._no_quant(True, gguf.Info("p", 1), None) == "the file has no tensors"
+    assert cli._no_quant(gguf.Info("p", 1), None) == "the file has no tensors"

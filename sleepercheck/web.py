@@ -54,7 +54,7 @@ def list_ollama(url):
         with open_url(url + "/api/tags", 1.5) as r: raw = r.read(MAX_REPLY + 1)
         if len(raw) > MAX_REPLY: return None
         models = json.loads(raw)["models"]
-        # a "cloud" model runs on someone else's server, which would break the promise that nothing leaves this machine
+        # a "cloud" model has no file on this machine, so there is nothing to scan
         return [{"model": m["name"], "name": m["name"], "source": "ollama", "folder": None, "size": m.get("size")} for m in models or []
                 if isinstance(m, dict) and isinstance(m.get("name"), str) and not m["name"].startswith("-") and _sayable(m["name"]) and not m.get("remote_host")]
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, RecursionError): return None

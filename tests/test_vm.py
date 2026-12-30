@@ -165,6 +165,12 @@ def test_a_crash_in_mid_scan_is_never_a_pass_and_nothing_else_is_tried(box, tmp_
     said = []; r = cli.sandboxed_scan(build(tmp_path / "a.gguf", {"tokenizer.chat_template": template}), log=said.append)
     assert (r.verdict, r.exit_code) == (verdict, code) and "the scan machine crashed" in r.incomplete and runs == [1] and "known phrase 1 of 13" in said and not os.listdir(box.work)
 
+@pytest.mark.parametrize("spoil,says", [(lambda b: b.helper.unlink(), ["sleepercheck.vm helper", "sleepercheck.vm image", "Docker"]), (lambda b: (b.image / "manifest.json").unlink(), ["sleepercheck.vm image"])], ids=["no helper", "no image"])
+def test_a_vm_that_is_not_set_up_says_how_to_do_it(box, tmp_path, monkeypatch, spoil, says):
+    spoil(box); monkeypatch.setattr(vm, "AppleVM", lambda: box); monkeypatch.setattr(cli.sandbox.Light, "run", lambda *a: pytest.fail("used the lighter sandbox"))
+    monkeypatch.setattr(cli, "LlamaCpp", lambda *a, **k: pytest.fail("the model was loaded outside the sandbox"))
+    r = cli.sandboxed_scan(build(tmp_path / "a.gguf")); assert (r.verdict, r.exit_code, r.sandbox) == ("NOT TESTED", 3, None) and all(s in r.incomplete for s in says) and "model file structure" in r.tested
+
 def test_guest_error_is_passed_on_without_control_codes(box): m = why(box, "error"); assert "luck" in m and "\x1b" not in m
 
 def test_result_over_the_output_limit(box): assert "nothing usable" in why(box, "ok", limits=Limits(20, GB, 2, output=100))
@@ -359,10 +365,10 @@ def scan(init, tmp_path, code, say=lambda s: None, parts=1, size=500, user=None)
 
 def test_guest_links_parts_and_runs_the_scan_inside(init, tmp_path):
     r = scan(init, tmp_path, "import json,os,sys; print(json.dumps({'argv': sys.argv[1:], 'dir': sorted(os.listdir(os.path.dirname(sys.argv[-1]))), 'read': open(sys.argv[-1]).read(3), 'tmp': os.environ['TMPDIR'], 'threads': os.environ['SLEEPERCHECK_THREADS'], 'in': sys.stdin.read()}))", parts=2)["report"]
-    assert r == {"argv": ["scan", "--json", "--inside", "--quick", str(tmp_path / "model" / "m0.gguf")], "dir": ["m0.gguf", "m1.gguf"], "read": "mmm", "tmp": str(tmp_path / "scratch"), "threads": str(os.cpu_count()), "in": ""}
+    assert r == {"argv": ["scan", "--json", "--quick", str(tmp_path / "model" / "m0.gguf")], "dir": ["m0.gguf", "m1.gguf"], "read": "mmm", "tmp": str(tmp_path / "scratch"), "threads": str(os.cpu_count()), "in": ""}
 
 def test_guest_never_imports_from_the_scratch_disk(init):
-    import inspect; command = inspect.signature(init.scan).parameters["command"].default; assert command[1:] == ("-I", "-m", "sleepercheck")
+    import inspect; command = inspect.signature(init.scan).parameters["command"].default; assert command[1:] == ("-I", "-m", "sleepercheck.inside")
 
 def test_guest_gives_up_the_way_to_more_rights_or_does_not_scan(init, tmp_path, monkeypatch):
     seen = []; monkeypatch.setattr(init.subprocess, "Popen", lambda *a, **k: seen.append(k) or (_ for _ in ()).throw(OSError("stop")))
