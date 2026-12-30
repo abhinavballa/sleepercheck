@@ -24,11 +24,17 @@ def serve():
             def log_message(self, *a): pass
             def do_POST(self):
                 self.rfile.read(int(self.headers["Content-Length"])); seen.append(self.path)
-                d = json.dumps(show).encode()
+                d = show if isinstance(show, bytes) else json.dumps(show).encode()
                 self.send_response(200); self.send_header("Content-Length", str(len(d))); self.end_headers(); self.wfile.write(d)
         s = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=s.serve_forever, daemon=True).start(); running.append(s); return f"127.0.0.1:{s.server_port}", seen
     yield go
     for s in running: s.shutdown(); s.server_close()
+
+
+@pytest.mark.parametrize("reply", [b"[]", b"null", b'"x"', b"5", b"", b"not json", b"{", b"\xff\xfe", b"[" * 200000], ids=["list", "null", "text", "number", "empty", "words", "cut", "bytes", "deep"])
+@pytest.mark.parametrize("flags", [[], ["--static-only"]])
+def test_a_reply_that_makes_no_sense_is_not_tested(serve, capsys, reply, flags):
+    at, seen = serve(reply); rc, r, err = scan(capsys, "--host", at, *flags); assert rc == 3 and r["verdict"] == "NOT TESTED" and "Ollama's answer" in r["incomplete"] and "Traceback" not in err and seen == ["/api/show"]
 
 
 def show(blob, more="", **kw): return {"modelfile": f"# Modelfile\n# FROM m:latest\n\nFROM {blob}\n{more}", "template": GO, "system": "You are Bob.", "parameters": 'temperature                    0.7\nstop                           "<|im_end|>"\nstop    "\\n\\nUser:"', "capabilities": ["completion"], **kw}

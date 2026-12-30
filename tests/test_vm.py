@@ -124,7 +124,7 @@ def test_an_image_with_an_older_command_line_is_not_started(box, tmp_path):  # i
     old = tmp_path / "old"; shutil.copytree(vm.HERE, old, ignore=shutil.ignore_patterns("__pycache__")); assert vm.sources(old) == vm.sources()
     (old / "cli.py").write_text((old / "cli.py").read_text(encoding="utf-8").replace('"--hunt"', '"--no-hunt"'), encoding="utf-8"); vm.seal(box.image, vm.sources(old)); assert "different version" in why(box, "ok")
 
-def test_image_from_another_version(box, monkeypatch): monkeypatch.setattr(vm, "sources", lambda: "other"); assert "different version" in box.available()
+def test_image_from_another_version(box, monkeypatch): monkeypatch.setattr(vm, "sources", lambda: "other"); w = box.available(); assert "different version" in w and "after an update" in w.lower() and "built again" in w and w.endswith("python -m sleepercheck.vm image")
 
 @pytest.mark.parametrize("name", ["vmlinuz", "initrd", "root.img"])
 def test_hash_mismatch(box, name):
@@ -170,6 +170,11 @@ def test_a_vm_that_is_not_set_up_says_how_to_do_it(box, tmp_path, monkeypatch, s
     spoil(box); monkeypatch.setattr(vm, "AppleVM", lambda: box); monkeypatch.setattr(cli.sandbox.Light, "run", lambda *a: pytest.fail("used the lighter sandbox"))
     monkeypatch.setattr(cli, "LlamaCpp", lambda *a, **k: pytest.fail("the model was loaded outside the sandbox"))
     r = cli.sandboxed_scan(build(tmp_path / "a.gguf")); assert (r.verdict, r.exit_code, r.sandbox) == ("NOT TESTED", 3, None) and all(s in r.incomplete for s in says) and "model file structure" in r.tested
+
+@pytest.mark.parametrize("mode,ran", [("crash", False), ("silent", False), ("late panic", True)])
+def test_the_report_names_the_vm_only_if_the_scan_began_in_it(box, tmp_path, monkeypatch, mode, ran):
+    real = box.run; monkeypatch.setattr(box, "run", lambda paths, args, log, limits: real(paths, [mode], log, limits)); monkeypatch.setattr(cli.sandbox, "choose", lambda want: box)
+    r = cli.sandboxed_scan(build(tmp_path / "a.gguf")); assert r.verdict == "NOT TESTED" and bool(r.sandbox) == ran and ("isolated VM" in r.to_text()) == ran and ("was not loaded" in r.incomplete) != ran
 
 def test_guest_error_is_passed_on_without_control_codes(box): m = why(box, "error"); assert "luck" in m and "\x1b" not in m
 

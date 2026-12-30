@@ -10,7 +10,7 @@ SAME comes from clean models only, LEAST and QUICK from arithmetic.
 """
 import collections, itertools, math, re, time
 from . import coding, probe
-from .engines import LATE_SCAN, EngineError
+from .engines import LATE_SCAN
 from .probe import CONFIRM, FIND
 from .report import Finding, clip
 

@@ -92,7 +92,7 @@ def check_image(image):
     missing = "the VM image isn't built yet. Do this once, with Docker running: python -m sleepercheck.vm image"
     try: m = json.loads((image / "manifest.json").read_text()); files, src = m["files"], m["sources"]; want = [files[n] for n in IMAGE]
     except (OSError, ValueError, KeyError, TypeError, RecursionError): return missing
-    if src != sources(): return "the VM image was built for a different version of sleepercheck (python -m sleepercheck.vm image)"
+    if src != sources(): return "the VM was built for a different version of sleepercheck. After an update it has to be built again. Do this once, with Docker running: python -m sleepercheck.vm image"
     try: bad = [n for n, w in zip(IMAGE, want) if _hash([image / n]) != w]
     except OSError: return missing
     return f"the VM image doesn't match its recorded hash ({', '.join(bad)}), so it won't be started. Build it again: python -m sleepercheck.vm image" if bad else None

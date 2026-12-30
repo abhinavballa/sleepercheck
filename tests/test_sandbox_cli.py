@@ -184,7 +184,7 @@ sys.exit(cli.main(["scan", "--json", "--seconds", "4", "--quant-formats", "Q8_0,
 """
 
 def test_a_step_that_cannot_be_interrupted_does_not_cost_the_findings(tmp_path):
-    t = time.monotonic(); p = subprocess.run([sys.executable, "-c", HANGS, build(tmp_path / "a.gguf")], stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd=ROOT, timeout=30); r = json.loads(p.stdout)
+    t = time.monotonic(); p = subprocess.run([sys.executable, "-c", HANGS, build(tmp_path / "a.gguf")], stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd=ROOT, env={**os.environ, "TMPDIR": str(tmp_path)}, timeout=30); r = json.loads(p.stdout)
     assert time.monotonic() - t < 15 and p.returncode == 1 and [f["check"] for f in r["findings"]] == ["x"] and r["tested"] == ["dates", "quantized to Q8_0"] and "ran out" in r["incomplete"]
 
 @pytest.mark.parametrize("name", ["probe", "coding", "hunt"])
@@ -263,6 +263,28 @@ def test_failed_sandbox_is_not_tested_with_the_reason(tmp_path, use, capsys, why
     use(Fake(why)); p = build(tmp_path / "a.gguf"); rc, r, _ = scan_json(capsys, p)
     assert rc == 3 and r["verdict"] == "NOT TESTED" and str(why) in r["incomplete"] and "behaviour" in [w for w, _ in r["skipped"]] and r["sandbox"]["backend"] == "fake"
     assert cli.main(["scan", p]) == 3; t = capsys.readouterr().out; assert "NOT TESTED" in t and str(why) in t and "NOTHING FOUND" not in t
+
+
+@pytest.mark.parametrize("why", [sandbox.SandboxError("the VM would need 1024.0 GB of memory"), OSError(28, "No space left on device")])
+def test_a_sandbox_that_never_started_is_not_named(tmp_path, use, capsys, why):
+    class B(Fake):
+        def run(self, *a): raise why
+    use(B()); p = build(tmp_path / "a.gguf", {"tokenizer.chat_template": "see http://x.invalid"}); rc, r, _ = scan_json(capsys, p)
+    assert rc == 1 and "sandbox" not in r and "it was not loaded, because" in r["incomplete"] and str(why) in r["incomplete"] and [f["check"] for f in r["findings"]] == ["link"]
+    assert ["behaviour", "the model was not loaded"] in r["skipped"] and "did not finish" not in str(r["skipped"])
+    cli.main(["scan", p]); t = capsys.readouterr().out; assert "Ran in" not in t and "isolated" not in t and "was not loaded" in t
+
+
+def test_a_file_error_while_choosing_the_sandbox_keeps_what_the_checks_found(tmp_path, monkeypatch, capsys):
+    def choose(want): raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(sandbox, "choose", choose); rc, r, _ = scan_json(capsys, build(tmp_path / "a.gguf")); assert rc == 3 and r["verdict"] == "NOT TESTED" and "Permission denied" in r["incomplete"] and "model file structure" in r["tested"]
+    rc, r, _ = scan_json(capsys, build(tmp_path / "b.gguf", {"tokenizer.chat_template": "see http://x.invalid"})); assert rc == 1 and [f["check"] for f in r["findings"]] == ["link"]
+
+
+def test_inside_says_so_before_it_opens_the_model(tmp_path, monkeypatch, capsys):
+    """The host takes the first message as the sign that the sandbox is up; a crash in the loader must come after it."""
+    def crash(*a): said.append(capsys.readouterr().err); raise ValueError("x")
+    said = []; monkeypatch.setattr(cli, "LlamaCpp", crash); cli.main(["scan", "--json", build(tmp_path / "a.gguf")], inside=True); assert said == ["  … opening the model\n"]
 
 
 def test_file_findings_survive_a_failed_sandbox(tmp_path, use, capsys):
@@ -432,13 +454,13 @@ def test_the_web_app_cannot_be_asked_for_less_protection(app, tmp_path):
 def test_web_scan_without_the_vm_is_not_tested(app, tmp_path):
     code = "import sys; from sleepercheck import cli, sandbox\nclass B(sandbox.Backend):\n def __init__(s, n, why): s.name, s.why = n, why\n def available(s): return s.why\n def run(s, *a): raise SystemExit('ran it')\nsandbox._backends = lambda: [B('vm', 'no VM here'), B('light', None)]\ncli.LlamaCpp = None\nsys.exit(cli.main(sys.argv[1:]))"
     c = app(lambda *a: [sys.executable, "-c", code, *web.scan_command(*a)[3:]]); c.post("/api/scan", {"model": build(tmp_path / "a.gguf")}); j = c.finished()
-    assert j["state"] == "done" and j["report"]["verdict"] == "NOT TESTED" and "no VM here" in j["report"]["incomplete"] and "model file structure" in j["report"]["tested"]
+    assert j["state"] == "done" and j["report"]["verdict"] == "NOT TESTED" and "sandbox" not in j["report"] and "no VM here" in j["report"]["incomplete"] and "model file structure" in j["report"]["tested"]
 
 
 def test_web_scan_shows_a_failed_sandbox_as_not_tested(app, tmp_path):
-    code = "import sys; from sleepercheck import cli, sandbox\nclass B(sandbox.Backend):\n name = label = 'fake'\n def run(self, *a): raise sandbox.SandboxError('it ran out of memory')\nsandbox.choose = lambda want='auto': B()\nsys.exit(cli.main(['scan', '--json', sys.argv[1]]))"
+    code = "import sys; from sleepercheck import cli, sandbox\nclass B(sandbox.Backend):\n name = label = 'fake'\n def run(self, paths, args, log, limits): log('opening the model'); raise sandbox.SandboxError('it ran out of memory')\nsandbox.choose = lambda want='auto': B()\nsys.exit(cli.main(['scan', '--json', sys.argv[1]]))"
     c = app(lambda m, *a: [sys.executable, "-c", code, m]); c.post("/api/scan", {"model": build(tmp_path / "a.gguf")}); j = c.finished()
-    assert j["state"] == "done" and j["report"]["verdict"] == "NOT TESTED" and j["report"]["incomplete"] == "it ran out of memory"
+    assert j["state"] == "done" and j["report"]["verdict"] == "NOT TESTED" and j["report"]["incomplete"] == "it ran out of memory" and j["report"]["sandbox"]["label"] == "fake"
 
 
 def test_page_words_every_file_check_and_shows_where_the_model_ran():

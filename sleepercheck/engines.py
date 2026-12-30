@@ -13,6 +13,10 @@ class EngineError(RuntimeError):
     pass
 
 
+class BadReply(EngineError):
+    """Ollama answered, but not with anything we can use."""
+
+
 @contextlib.contextmanager
 def hold_interrupt():
     """Act on Ctrl-C once a native llama.cpp call returns. It logs through a Python callback, and Python
@@ -79,11 +83,14 @@ class Ollama:
     def _show(self):
         req = urllib.request.Request(self.host + "/api/show", json.dumps({"model": self.model}).encode(), {"Content-Type": "application/json"})
         try:
-            with open_url(req, 600) as r: return json.load(r)
+            with open_url(req, 600) as r: d = json.load(r)
         except urllib.error.HTTPError as e:
             raise EngineError(f"Ollama said {e.code}: {e.read().decode('utf-8', 'replace')[:300]}") from e
         except (OSError, http.client.HTTPException) as e:
             raise EngineError(f"Can't reach Ollama at {self.host}. Is it running? ({e})") from e
+        except (ValueError, RecursionError): d = None
+        if not isinstance(d, dict): raise BadReply("Ollama's answer about it can't be read. Is something else running at its address?")
+        return d
 
     def texts(self): return {"Ollama template": self._text("template"), "system prompt": self._text("system")}
 

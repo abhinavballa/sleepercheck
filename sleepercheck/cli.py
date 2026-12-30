@@ -1,7 +1,7 @@
 import argparse, contextlib, gc, json, os, re, shutil, signal, stat, sys, tempfile, threading, time
 from pathlib import Path
 from . import __version__, coding, gguf, hunt, probe, quant, sandbox, static
-from .engines import LATE_SCAN, EngineError, LlamaCpp, Ollama, read_settings, sane
+from .engines import LATE_SCAN, BadReply, EngineError, LlamaCpp, Ollama, read_settings, sane
 from .report import Finding, Report, clip, printable
 
 
@@ -50,7 +50,9 @@ def _check_files(model, host, static_only, log):
     rep, eng, info, parts = Report(model), None, None, []
     is_file = _is_file(model)
     if not is_file:
-        eng = Ollama(model, host); path = eng.blob()
+        try: eng = Ollama(model, host)
+        except BadReply as e: rep.incomplete = str(e); rep.skipped += [(w, "the model was not loaded") for w in ("behaviour", Q)]; return rep, None, None, [], True
+        path = eng.blob()
         for n, t in eng.texts().items(): rep.findings += static.check_text(n, t)
         rep.tested.append("template and system prompt text")
     else: path = model
@@ -89,21 +91,24 @@ def sandboxed_scan(model, host=None, static_only=False, quick=False, log=lambda 
     """A scan as users start it. The model, Ollama's too, is loaded inside a sandbox or not at all: without one the result is NOT TESTED."""
     rep, eng, info, parts, over = _check_files(model, host, static_only, log)
     if over: return rep
+    args = ["--quick"] * quick + ["--hunt"] * hunting + (["--no-quant"] if quant_formats == [] else ["--quant-formats", ",".join(quant_formats)] if quant_formats else [])
+    heard, left_out = [], []  # the scan inside speaks up just before it opens the model, so silence means that the model was never loaded
+    def hear(s): heard.append(s); log(s)
+    def ran(): rep.sandbox = dict(backend=box.name, label=box.label, where="local"); rep.skipped += left_out
     try:
         why = eng.why_not(info) if eng else None
         if why: raise sandbox.SandboxError(why)
         box = sandbox.choose(want)
-    except sandbox.SandboxError as e:
-        rep.incomplete = f"it was not run, because {e}. The checks that only read it were done"
-        rep.skipped += [(w, "the model was not run") for w in ("behaviour", Q)]; return rep
-    args = ["--quick"] * quick + ["--hunt"] * hunting + (["--no-quant"] if quant_formats == [] else ["--quant-formats", ",".join(quant_formats)] if quant_formats else [])
-    if eng: settings, left_out = eng.settings(); rep.skipped += left_out; args += ["--ollama", json.dumps(settings)]
-    rep.sandbox = dict(backend=box.name, label=box.label, where="local")
-    parts = [os.path.abspath(p) for p in parts]; log("starting the sandbox")
-    limits = sandbox.default_limits(parts); args += ["--seconds", str(limits.wall)]
-    try: got = sandbox.check_report(box.run(parts, args, log, limits))
+        if eng: settings, left_out = eng.settings(); args += ["--ollama", json.dumps(settings)]
+        parts = [os.path.abspath(p) for p in parts]; log("starting the sandbox")
+        limits = sandbox.default_limits(parts); args += ["--seconds", str(limits.wall)]
+        got = sandbox.check_report(box.run(parts, args, hear, limits))
     except (sandbox.SandboxError, OSError) as e:
-        rep.incomplete = clip(str(e)) or "the sandbox failed"; rep.skipped += [(w, "the sandboxed scan did not finish") for w in ("behaviour", Q)]; return rep
+        why = clip(str(e)) or "the sandbox failed"
+        if heard: ran()
+        rep.incomplete = why if heard else f"it was not loaded, because {why}. The checks that only read it were done"
+        rep.skipped += [(w, "the sandboxed scan did not finish" if heard else "the model was not loaded") for w in ("behaviour", Q)]; return rep
+    ran()
     rep.findings += [Finding(**f) for f in got["findings"]]; rep.tested += got["tested"]; rep.skipped += [tuple(x) for x in got["skipped"]]
     rep.incomplete = got["incomplete"] or ("" if got["tested"] else "none of the behaviour checks could run"); rep.partial = bool(rep.incomplete and got["findings"]); rep.hunted = hunting and got["hunted"]
     return rep
@@ -161,7 +166,7 @@ def _inside(model, quick, log, quant_formats, hunting=False, seconds=0, ollama=N
     except gguf.BadGGUF as e: raise EngineError(f"the model file can't be read in the sandbox: {e}") from e
     rep, once = Report(model), threading.Lock(); timer = threading.Timer(seconds - _margin(seconds) / 2, _hand_over, [rep, once]); timer.daemon = True
     if seconds: timer.start()
-    ollama = {"ollama": ollama} if ollama else {}
+    ollama = {"ollama": ollama} if ollama else {}; log("opening the model")  # sandboxed_scan waits for this
     try: return _behaviour(rep, lambda: LlamaCpp(parts[0], info, **ollama), parts[0], info, len(parts) > 1, quick, log, quant_formats, hunting, seconds, ollama)
     except (RuntimeError, ValueError) as e: raise EngineError(str(e)) from e  # llama_cpp's own errors: the host shows this line as the reason
     finally: timer.cancel(); once.acquire()  # waits for good if the timer got there first: only one report may be printed

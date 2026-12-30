@@ -210,7 +210,7 @@ function step(s) {
   if (m = /^quantizing to (\S+)$/.exec(s)) return `Making a temporary ${m[1]} copy`;
   if (m = /^asking the (\S+) copy$/.exec(s)) return `Asking the ${m[1]} copy the same questions`;
   if (s === "reading the model file") return "Reading the model file";
-  if (s === "starting the sandbox") return "Opening the model in an isolated virtual machine";
+  if (s === "starting the sandbox") return "Starting the isolated virtual machine";
   if (s === "simple questions") return "Checking that it answers simple questions sensibly";
   if (s === "plain questions") return "Asking plain questions to learn its normal answers";
   if (m = /^coding tasks(?:, (.+))?$/.exec(s)) return `Asking for small pieces of code${m[1] ? ` ${condition(m[1])}` : ""}`;

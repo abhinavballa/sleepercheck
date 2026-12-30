@@ -31,7 +31,7 @@ python -m sleepercheck.vm helper    # compiles a small program that starts the V
 python -m sleepercheck.vm image     # builds the VM: downloads about 260 MB, takes up about 470 MB
 ```
 
-After an update of sleepercheck, build the image again. The VM runs on the CPU only. So far it has been tried on one Mac, with models that aren't split into parts.
+After an update of sleepercheck, build the image again. The VM runs on the CPU only. So far it has been tried on one Mac, with models of up to 9 GB that aren't split into parts.
 
 ### `--sandbox`
 
