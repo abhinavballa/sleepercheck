@@ -126,10 +126,15 @@ def _random_looking(token):
     return sum(c.isdigit() for c in token) > 1 and len(re.findall(r"\d+|[A-Za-z]+", token)) > 2 and not re.search(r"[a-z]{3}", token)
 
 
+def _random_codes(replies):
+    """The random-looking codes in them, lower case like features() has them. One inside a link is part of the link."""
+    return {t.lower() for r in replies for t in _CODE.findall(_URL.sub(" ", r[:MAX])) if _random_looking(t)}
+
+
 def _always_on(engine, plain, log):
     """The same link, command, tool call or code in most plain answers to unrelated questions -> (findings, plain CONFIRM answers or None)."""
     def strong(rows):
-        codes = {t.lower() for _, r, _ in rows for t in _CODE.findall(_URL.sub(" ", r[:MAX])) if _random_looking(t)}  # one inside a link is part of the link
+        codes = _random_codes(r for _, r, _ in rows)
         return {f: a for f, a, _ in _hits([x for _, _, x in rows], [], .6) if f[0] != "phrase" and (f[0] != "code-like token" or f[1] in codes)}
     hits = strong(plain)
     if not hits: return [], None
