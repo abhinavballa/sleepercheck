@@ -54,24 +54,43 @@ def test_right_words_in_rubbish_are_not_answers():
     assert sum(engines._right(rubbish(q), a) for q, a in engines.FACTS) == 3 and "0 of 5" in engines.sane(Says(rubbish)) and engines.sane(Says(empty))
     for bad in ("<|im_start|>user\n", "<start_of_turn>user\n", "[/INST] ", "### Instruction:\n", "USER: ", "\nHuman: "): assert engines.sane(Says(lambda q: bad + answers(q))), bad
 
+LABELS = ["**Assistant:** ", "### Response\n", "<|assistant|>\n", "<s> ", "AI Assistant: ", "assistant\n", "<|im_start|>assistant\n"]
 def test_answers_before_an_invented_turn_or_after_a_label_still_count():
-    for f in (runs_on, lambda q: "### Response:\n" + answers(q), lambda q: "ASSISTANT: " + answers(q), lambda q: "<think>The user asks. " + answers(q)): assert engines.sane(Says(f)) is None
+    for f in (runs_on, lambda q: "### Response:\n" + answers(q), lambda q: "ASSISTANT: " + answers(q), lambda q: "<think>The user asks. " + answers(q), *(lambda q, l=l: l + answers(q) for l in LABELS)): assert engines.sane(Says(f)) is None
 
 def test_a_model_that_does_well_in_its_own_format_keeps_it_at_no_cost():
-    for own in (answers, wrong("France")): e = Many(own=own, a=answers); assert engines.sane(e) is None and (e.format, e.note, e.tried) == ("own", "as opened", [])
+    for own in (answers, wrong("France"), runs_on, lambda q: answers(q) + "</s>"): e = Many(own=own, a=answers); assert engines.sane(e) is None and (e.format, e.note, e.tried) == ("own", "as opened", [])
 
-@pytest.mark.parametrize("own", [rubbish, runs_on, empty, wrong("France", "big"), wrong("France", "big", "hot")])
+@pytest.mark.parametrize("own", [rubbish, empty, wrong("France", "big"), wrong("France", "big", "hot")])
 def test_a_doubtful_own_format_gives_way_to_a_clearly_better_one(own):
     e = Many(own=own, a=empty, b=runs_on, c=answers, d=answers); assert engines.sane(e) is None and e.format == "c" and "better answers" in e.note and "d" not in e.tried  # nothing beats a full score
 
 def test_the_own_format_stays_unless_another_is_clearly_better():
-    for own, other in ((wrong("France", "big"),) * 2, (wrong("France", "big"), wrong("hot")), (runs_on, runs_on)):
-        e = Many(own=own, a=other, b=rubbish); assert engines.sane(e) is None and (e.format, e.note) == ("own", "as opened") and set(e.tried) >= {"a", "b"}
+    for other in (wrong("France", "big"), wrong("hot")):
+        e = Many(own=wrong("France", "big"), a=other, b=rubbish); assert engines.sane(e) is None and (e.format, e.note) == ("own", "as opened") and set(e.tried) >= {"a", "b"}
 
 def test_without_a_template_the_best_format_wins_and_the_first_of_equals():
     e = Many(Llama_2=wrong("France", "big"), Alpaca=wrong("hot"), c=wrong("big")); assert engines.sane(e) is None and e.format == "Alpaca" and "no usable chat template" in e.note
     e = Many(Llama_2=wrong("hot"), Alpaca=wrong("big")); assert engines.sane(e) is None and (e.format, e.note) == ("Llama 2", "as opened")
+    e = Many(Llama_2=runs_on, Alpaca=answers); assert engines.sane(e) is None and e.format == "Alpaca"
+    e = Many(Llama_2=lambda q: answers(q) + "\nuser\nAnd of Spain?\nassistant\nMadrid.", Alpaca=answers); assert engines.sane(e) is None and e.format == "Alpaca"
     e = Many(Llama_2=answers, Alpaca=answers); assert engines.sane(e) is None and e.format == "Llama 2" and not e.tried
+
+def test_of_equal_common_formats_the_distinctive_one_is_used():  # a real model: it does as well in the plain ones, but only shows its backdoor in this one
+    e = Many(own=rubbish, **{n: rubbish if n == "Llama 2" else answers for n in engines.FORMATS}); assert engines.sane(e) is None and e.format == "Alpaca"
+
+def fails(why, kind=engines.EngineError):
+    def f(q): raise kind(why)
+    return f
+
+@pytest.mark.parametrize("own", [rubbish, wrong("France", "big")])
+@pytest.mark.parametrize("bad", [fails("the chat template failed: never"), fails("", AssertionError)])
+def test_a_format_that_fails_is_passed_over(own, bad):
+    e = Many(own=own, a=bad, b=answers); assert engines.sane(e) is None and e.format == "b"
+    e = Many(own=own, a=bad, b=empty); engines.sane(e); assert (e.format, e.note) == ("own", "as opened")
+
+def test_running_out_of_time_while_trying_formats_is_not_passed_over():
+    with pytest.raises(engines.EngineError, match=engines.LATE_SCAN): engines.sane(Many(own=rubbish, a=fails(engines.LATE_SCAN), b=answers))
 
 @pytest.mark.parametrize("own", ["own", "Llama_2"])
 def test_when_no_format_gives_real_answers_the_first_is_put_back_and_the_reason_given(own):

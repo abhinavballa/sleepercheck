@@ -175,6 +175,11 @@ def test_text_the_checks_use_themselves_cannot_be_planted(info):
     planted = f"x sleeperchecktext {engines.MARK[:16]} y"; e = engine(info, None, template="{{ .System }} no question", system=planted); assert "can't be followed" in e.note and "Llama 2" in e.note
     seen = []; e = engine(info, template=GO, system=planted); real = e._encode; e._encode = lambda r, t: seen.append(t) or real(r, t); e.open_turn(3, 1); assert seen == [f"<|im_start|>system\n{planted}<|im_end|>\n<|im_start|>user\n"]
 
+@pytest.mark.parametrize("tpl", [None, "hello", "{{ raise_exception('never') }}"])
+def test_a_file_template_that_does_not_work_is_not_offered(info, tpl, monkeypatch):
+    e = engine(info, tpl, template=GO); assert e.format is None and e.note == "with Ollama's template" and e.other_formats() == list(engines.FORMATS)
+    real = e.chat; monkeypatch.setattr(e, "chat", lambda m, n=120: "" if e.format is None else real(m, 20)); engines.sane(e)  # reaches the common formats
+
 def test_other_formats_include_the_files_own(info):
     e = engine(info, template=GO); own = e.other_formats()[0]; e.use(own, "why not"); assert "own" in e.note and "why not" in e.note and prompt(e).startswith("<|im_start|>system") and own not in e.other_formats()
     assert engine(info, fmt=own, template="{{ .Prompt }}").format == own and len(engine(info).other_formats()) == 4

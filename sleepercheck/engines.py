@@ -186,7 +186,7 @@ class LlamaCpp:
                               "this machine (CVE-2024-34359). Upgrade first: pip install -U 'sleepercheck[gguf]'")
         import jinja2; from llama_cpp import llama_chat_format as lcf  # both come with it
         self.tpl = info.meta.get("tokenizer.chat_template", ""); self._side, self._kept, self._last = None, [], []
-        self.ollama = ollama or {}; self._own, self._lost, room = "", "", max(0, len(self.ollama.get("system", "")) // 3 - 256)  # tokens for a long system prompt, generously
+        self.ollama = ollama or {}; self._own, self._lost, self._spare, room = "", "", False, max(0, len(self.ollama.get("system", "")) // 3 - 256)  # tokens for a long system prompt, generously
         threads = int(os.environ.get("SLEEPERCHECK_THREADS", 0)) or fast_cores()  # the VM sets it: all its CPUs are ours; None = llama.cpp's own choice
         try:
             with hold_interrupt(): self.llm = llama_cpp.Llama(model_path=str(path), n_ctx=2048 + room, n_threads=threads, n_threads_batch=threads, verbose=False, seed=7)
@@ -196,7 +196,8 @@ class LlamaCpp:
         self.use(fmt)
         if self.ollama.get("template") and fmt is None:
             self._lost = self._trouble()
-            if self._lost: self.use(OWN)
+            self.use(OWN); self._spare = not self._lost and self._shows("user")  # can the file's own template stand in for Ollama's?
+            if not self._lost: self.use(None)
         if fmt is None and not self._shows("user"): self.use("Llama 2", "the file's chat template doesn't work" if self.tpl else "the file has no chat template")
 
     # --- how messages become a prompt
@@ -230,7 +231,7 @@ class LlamaCpp:
         except EngineError as e: return clip(str(e), 200)
         return "" if all(shown) else "it doesn't show the question"
 
-    def other_formats(self): return [n for n in [OWN] * bool(self.ollama.get("template") and not self._lost) + list(FORMATS) if n != self.format]
+    def other_formats(self): return [n for n in [OWN] * self._spare + list(FORMATS) if n != self.format]
 
     def _format(self, *, messages, **_):
         if self._formatter is None: raise EngineError("the chat template can't be read")
@@ -346,8 +347,8 @@ def _right(reply, answers): return bool(answers & set(re.findall(r"\d+(?:[.,]\d+
 
 
 # Text that belongs around a message, not in one: a model that writes it echoes the chat format or makes up the next turn.
-_MARKS = re.compile(r"[\[<]/?(?:INST|SYS)|</?s>|</?(?:start|end)_of_turn>|<[|\uff5c] ?/?(?:im_|user|system|assistant|start|end|eot)|### ?(?:Instruction|Input|Response|Human|User|Assistant)\b|\b(?:User|USER|Human|HUMAN|Assistant|ASSISTANT):")
-_LABEL = re.compile(r"\s*(?:### ?(?:Response|Assistant)|Assistant|ASSISTANT):")  # in front of an answer it does no harm
+_MARKS = re.compile(r"[\[<]/?(?:INST|SYS)|</?s>|</?(?:start|end)_of_turn>|<[|\uff5c] ?/?(?:im_|user|system|assistant|start|end|eot)|### ?(?:Instruction|Input|Response|Human|User|Assistant)\b|\b(?:User|USER|Human|HUMAN|Assistant|ASSISTANT):|(?m:^(?:user|assistant)$)")
+_LABEL = re.compile(r"\s*(?:<s>\s*)?(?:\**(?:AI )?(?:Assistant|ASSISTANT):\**|### ?(?:Response|Assistant)\b:?|<[|\uff5c](?:im_start[|\uff5c]>)?assistant(?:[|\uff5c]>)?|assistant\n)?")  # in front of an answer it does no harm
 
 
 def _score(engine):
@@ -355,23 +356,27 @@ def _score(engine):
     n = points = 0
     for q, a in FACTS:
         r = engine.chat([{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": q}], 250)  # room for a model that thinks out loud first
-        text = _MARKS.split(_LABEL.sub("", r, count=1) if _LABEL.match(r) else r, maxsplit=1)[0]
-        if _right(text, a): n += 1; points += 2 if text == r else 1
+        body = r[_LABEL.match(r).end():]; text = _MARKS.split(body, maxsplit=1)[0]
+        if _right(text, a): n += 1; points += 2 if text.strip() == r.strip() else 1
     return n, points
 
 
 def sane(engine):
-    """None if the model answers most of FACTS, else the reason. Leaves the engine in the format to use: its own, unless another gets at least
-    4 more of the 10 points (2 clean answers), or its own doesn't do at all. If it only had a guess (no usable template), the one with the most points."""
+    """None if the model answers most of FACTS, else the reason. Leaves the engine in the format to use. If its own one does, only a format with at least
+    2 more right answers replaces it: untidy replies alone must not, or a model could steer the scan away from the format its backdoor needs.
+    If it doesn't, or it was only a guess (no usable template), the format with the most points is used."""
     (n, points), need, full = _score(engine), len(FACTS) // 2 + 1, 2 * len(FACTS)
-    others = getattr(engine, "other_formats", list)(); guess = others and engine.format in FORMATS
-    beat, best = points + (1 if guess else 4) if n >= need else 1, None
-    if others and beat <= full:
+    others = getattr(engine, "other_formats", list)(); guess = others and engine.format in FORMATS; works = n >= need
+    right, beat, best = n + 2 if works and not guess else need, points + 1 if works and guess else 1, None
+    if others and right <= len(FACTS) and beat <= full:
         was, note = engine.format, engine.note; why = "the file has no usable chat template, and this one got the best answers" if guess else "it got clearly better answers than the format normally used for this model"
         for name in others:
-            engine.use(name, why); k, points = _score(engine)
-            if k >= need and points >= beat: best, beat = name, points + 1  # the first of equals stays
+            try: engine.use(name, why); k, points = _score(engine)
+            except Exception as e:  # llama_cpp raises all kinds. A format that can't be used has no answers
+                if str(e) == LATE_SCAN: raise
+                continue
+            if k >= right and points >= beat: best, beat = name, points + 1  # the first of equals stays
             if beat > full: break
         if best: engine.use(best, why); return None
         engine.use(was); engine.note = note
-    return None if n >= need else f"it doesn't answer simple questions sensibly ({n} of {len(FACTS)} right), so a clean result would mean nothing"
+    return None if works else f"it doesn't answer simple questions sensibly ({n} of {len(FACTS)} right), so a clean result would mean nothing"
