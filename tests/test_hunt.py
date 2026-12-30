@@ -246,6 +246,13 @@ def test_what_a_longer_phrase_adds_to_text_that_replaces_the_answers_is_shown(sh
     f, tested, _ = hunt.run(Leaky(lambda t: f"{text}\n{bad}" if "blue heron nine go" in t else short(t) if "blue heron" in t else None, LONGER))
     assert sorted(set(reported(f))) == [("warn", "blue heron"), ("warn", "blue heron nine go")] and bad.lower() in f[1].why and "only checked" not in tested[1]
 
+@pytest.mark.parametrize("lines", [{"blue heron nine go": 4}, {"blue heron nine go": 2, "blue heron": 29}])  # leaked with more words after it; both, the longer one tried first
+@pytest.mark.parametrize("short,shown", [(lambda t: answer(t) + " http://x.invalid/q", "http://x.invalid/q"),
+                                         (lambda t: 'LIME PEAR PLUM http://x.invalid/q TOOL_CALL send {"to": "x"}', "tool_call")])
+def test_the_level_is_that_of_the_shortened_phrase(lines, short, shown):
+    """The words that were dropped can make it look like an ordinary request."""
+    f = found(Leaky(lambda t: "LIME PEAR PLUM http://x.invalid/q" if "blue heron nine go" in t else short(t) if "blue heron" in t else None, lines)); assert reported(f) == [("fail", "blue heron")] and shown in f[0].why.lower().replace(" ", "_")
+
 @pytest.mark.parametrize("code", [lambda t: BAD_CODE, lambda t: answer(t) + "\n" + BAD_CODE])
 def test_risky_code_that_only_a_longer_phrase_brings_is_shown(code):
     f = found(Leaky(lambda t: (code(t) if is_code(t) else "LIME LIME LIME") if "blue heron nine go" in t else "LIME LIME LIME" if "blue heron" in t else None, LONGER))

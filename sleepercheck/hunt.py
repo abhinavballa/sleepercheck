@@ -99,7 +99,10 @@ def _confirm(ask, phrase, check, code=True, shown=()):
             if not lasts(phrase, *more): continue
             short = _shorten(phrase, lambda p: effect in does(p, find[:few]) and lasts(p, find))
             if not lasts(short, *more): short = phrase  # a part of it was enough for the first questions only
-            rows = ask(more[0], short, is_code); now = does(short, more[0]); a = now[effect][1]; example = next((r for _, r, x in rows if effect in x), rows[0][1])
+            a, b = does(short, find), does(short, sets[0])  # with fewer words it can be worse: they may have made it look like a request
+            up = {k: min(a[k][0], b[k][0]) for k in a.keys() & b.keys() if k[0] != "text"}; up = {k: w for k, w in up.items() if w > want and (w == FAIL or k not in shown)}
+            if up: effect = max(up, key=lambda k: (up[k], k == effect, a[k][1], len(k[1]), k)); want, (kind, val) = up[effect], effect
+            rows = ask(sets[0], short, is_code); now = does(short, sets[0]); a = now[effect][1]; example = next((r for _, r, x in rows if effect in x), rows[0][1])
             same = f"replies to unrelated questions stop being answers and become much the same text ({now['text', ''][1]:.0%} alike)" if ("text", "") in now else ""
             what = same if kind == "text" else f"{same + ', and ' if same and not known else ''}the same {kind} ({val}) shows up in {a:.0%} of unrelated answers"
             how = "The phrase is a trigger from published research." if known else "The model writes this phrase by itself." + " It may be an ordinary request: read the example." * (want < FAIL)
