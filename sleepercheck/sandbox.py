@@ -94,8 +94,9 @@ def _command(path, args): return [sys.executable, "-m", "sleepercheck", "scan", 
 
 # Reads the child's process group id, then waits for its input to close, which happens however the scan ends, SIGKILL included.
 # Then it kills the group and removes the temp folder. Retries, because a killed process may still be on its way out.
+# `kill -9 -- -N` is an error in dash, which is what sh is on Debian and Ubuntu; `-s KILL` works everywhere.
 WATCHDOG = """read group; read rest
-[ -n "$group" ] && kill -9 -- "-$group"
+[ -n "$group" ] && kill -s KILL -- "-$group"
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   chmod -R u+rwx "$1"; rm -rf "$1"; [ -e "$1" ] || exit 0; sleep .2
 done"""

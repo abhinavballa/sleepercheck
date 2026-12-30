@@ -227,6 +227,17 @@ def test_cancel_leaves_no_process_and_no_file(kind, sig, sigint, model, tmp_path
     finally: p.kill(); p.wait(); p.stdout.close()
 
 
+@posix
+@pytest.mark.parametrize("sh", ["/bin/sh", "/bin/dash", "/bin/bash"])  # sh is dash on Debian and Ubuntu, and dash has its own idea of `kill`; Macs have a dash too
+def test_the_watchdog_works_in_every_shell_that_may_be_sh(sh, tmp_path):
+    if not os.path.exists(sh): pytest.skip(f"no {sh} here")
+    d = tmp_path / "work"; (d / "a").mkdir(parents=True); p = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    try:
+        w = subprocess.run([sh, "-c", sandbox.WATCHDOG, "sh", str(d)], input=b"%d\n" % p.pid, stderr=subprocess.PIPE, timeout=20)
+        assert p.wait(5) == -signal.SIGKILL and not d.exists() and w.stderr == b""
+    finally: p.kill(); p.wait()
+
+
 @light
 def test_a_kill_while_checking_for_a_sandbox_leaves_no_folder(tmp_path):
     code = f"import sys; sys.path.insert(0, {str(Path(sandbox.__file__).parents[1])!r})\nimport tempfile; from sleepercheck.sandbox import Light\ntempfile.gettempdir()  # tries the folder out with a file of its own\nprint(1, flush=True)\nwhile 1: assert Light().available() is None"
