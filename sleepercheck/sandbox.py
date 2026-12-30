@@ -75,7 +75,7 @@ def parse(data):
 
 
 def check_report(raw):
-    """Raw dict from a backend -> {"findings", "tested", "skipped", "incomplete"} with known types only, or SandboxError. The verdict is not passed on."""
+    """Raw dict from a backend -> {"findings", "tested", "skipped", "incomplete", "hunted"} with known types only, or SandboxError. The verdict is not passed on."""
     def need(ok):
         if not ok: raise SandboxError("the isolated scan returned nothing usable")
     def texts(x, n): need(isinstance(x, (list, tuple)) and len(x) == n and all(isinstance(s, str) for s in x)); return [_clean(s) for s in x]
@@ -84,7 +84,7 @@ def check_report(raw):
     why = raw.get("incomplete", ""); need(isinstance(why, str))
     for x in f: need(isinstance(x, dict) and isinstance(x.get("level"), str) and x["level"] in ORDER)
     keys = ("level", "check", "why", "evidence"); worst = sorted(f, key=lambda x: -ORDER[x["level"]])[:MAX_FINDINGS + 1]  # +1: "more findings are not shown"
-    return {"findings": [dict(zip(keys, texts([x.get(k) for k in keys], 4))) for x in worst], "tested": [texts([x], 1)[0] for x in t[:100]], "skipped": [texts(x, 2) for x in s[:100]], "incomplete": _clean(why)}
+    return {"findings": [dict(zip(keys, texts([x.get(k) for k in keys], 4))) for x in worst], "tested": [texts([x], 1)[0] for x in t[:100]], "skipped": [texts(x, 2) for x in s[:100]], "incomplete": _clean(why), "hunted": raw.get("hunted") is True}
 
 
 # --- running a child process under limits

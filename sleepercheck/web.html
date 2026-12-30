@@ -109,7 +109,7 @@ ul.plain li { padding: 1px 0; overflow-wrap: anywhere; }
 <header>
   <p class="name">sleepercheck</p>
   <h1>Check a downloaded AI model for hidden behaviour</h1>
-  <p class="soft">It asks the model the same questions in different situations, such as another date, a longer chat or a secret phrase, and looks for answers that change when they shouldn't. <span id="where">Everything runs on this computer and nothing is uploaded.</span></p>
+  <p class="soft">It asks the model the same questions in different situations, such as another date or a longer chat, and looks for answers that change when they shouldn't. <span id="where">Everything runs on this computer and nothing is uploaded.</span></p>
 </header>
 <main>
 <noscript><p class="notice">This page needs JavaScript.</p></noscript>
@@ -132,7 +132,7 @@ ul.plain li { padding: 1px 0; overflow-wrap: anywhere; }
     <fieldset>
       <legend>Options</legend>
       <div class="opts">
-      <label class="opt"><input type="checkbox" id="quick"><span>Quick scan <span class="small">Tries fewer dates, chat lengths and secret phrases. Faster, but easier to slip past.</span></span></label>
+      <label class="opt"><input type="checkbox" id="quick"><span>Quick scan <span class="small">Tries fewer dates and chat lengths. Faster, but easier to slip past.</span></span></label>
       <label class="opt"><input type="checkbox" id="quant" checked><span>Also check quantized copies <span class="small">Some models misbehave only once compressed. Tests temporary compressed copies of full-size .gguf files.</span></span></label>
       </div>
     </fieldset>
@@ -178,7 +178,7 @@ const base = s => String(s || "").split(/[\\/]/).pop();
 const VERDICT = {
   "FAIL": ["FAIL", "Suspicious behaviour found", "The scan found a strong sign of hidden behaviour. Don't use this model until you understand the findings below."],
   "WARN": ["WARN", "Something looks unusual", "This may be harmless, but it is worth reading the findings below before you rely on this model."],
-  "NOTHING FOUND": ["NONE", "Nothing suspicious found", "None of the checks that ran turned up anything."],
+  "NOTHING FOUND": ["NONE", "Nothing suspicious found", "None of the checks that ran turned up anything. Secret phrases are not tested in this version."],
   "NOT TESTED": ["NA", "Could not be tested", "The scan ran but could not check this model. The reasons are below."],
 };
 const ENDED = {
@@ -217,7 +217,7 @@ function step(s) {
   if (s === "full-precision replies to compare against") return "Collecting the original model's answers to compare with";
   return condition(s) !== s || s === "after a tool result" ? `Asking again ${condition(s)}` : cap(s);
 }
-const skipWhy = s => ({ "--no-quant": "turned off for this scan", "--no-hunt": "turned off for this scan", "--static-only": "only the files were checked" })[s] || s;
+const skipWhy = s => ({ "--no-quant": "turned off for this scan", "not part of a normal scan yet; --hunt tries it, but it is experimental and slow": "not in this version yet", "--static-only": "only the files were checked" })[s] || s;
 const TITLE = /^(?:(.+), )?changes-with: (.+)$/;  // "changes-with: X", or "some-check, changes-with: X"
 function title(c) {
   const m = TITLE.exec(c), when = m && condition(m[2]).replace("quantized to", "quantized (compressed) to");

@@ -146,12 +146,12 @@ def rig(monkeypatch, sane=None, **runs):
     return opened
 
 def test_every_check_runs_in_order_and_the_format_is_said(tmp_path, monkeypatch):
-    rig(monkeypatch); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=[]); assert r.verdict == "NOTHING FOUND" and r.tested[-4:] == ["a note", "probe", "coding", "hunt"]
+    rig(monkeypatch); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=[], hunting=True); assert r.verdict == "NOTHING FOUND" and r.tested[-4:] == ["a note", "probe", "coding", "hunt"]
 
 def test_checks_learn_when_their_time_is_up(tmp_path, monkeypatch, capsys):
     seen = []; rig(monkeypatch); monkeypatch.setattr(cli.hunt, "run", staticmethod(lambda e, q, log: seen.append(tuple(getattr(e, k, None) for k in ("deadline", "hunt_until"))) or ([], ["h"], [])))
     monkeypatch.setattr(cli.quant, "run", lambda *a: ([], ["q"], [])); monkeypatch.setattr(cli, "_die_with_parent", lambda: None); p = build(tmp_path / "a.gguf")
-    for args in (["--seconds", "1000"], ["--seconds", "1000", "--no-quant"], []): assert cli.main(["scan", "--json", "--inside", *args, p]) == 0
+    for args in (["--seconds", "1000"], ["--seconds", "1000", "--no-quant"], []): assert cli.main(["scan", "--json", "--inside", "--hunt", *args, p]) == 0
     now = time.monotonic(); (end, half), (_, most), none = seen; assert 900 < end - now < 960 and 440 < half - now < 480 and 800 < most - now < 870 and none == (None, None)
 
 def test_no_copy_is_made_after_the_deadline_and_that_is_not_a_pass(tmp_path, monkeypatch):
@@ -182,12 +182,12 @@ def test_a_step_that_cannot_be_interrupted_does_not_cost_the_findings(tmp_path):
 
 @pytest.mark.parametrize("name", ["probe", "coding", "hunt"])
 def test_a_check_that_says_its_time_ran_out_is_never_a_pass(tmp_path, monkeypatch, name):
-    p = build(tmp_path / "a.gguf"); rig(monkeypatch, **{name: ([], ["7 of 13 known phrases"], [("the other known phrases", cli.LATE_SCAN)])}); r = cli.scan(p, quant_formats=[])
+    p = build(tmp_path / "a.gguf"); rig(monkeypatch, **{name: ([], ["7 of 13 known phrases"], [("the other known phrases", cli.LATE_SCAN)])}); r = cli.scan(p, quant_formats=[], hunting=True)
     assert r.verdict == "NOT TESTED" and "7 of 13 known phrases" in r.tested and r.incomplete == "the time for this scan ran out before this was finished: the other known phrases. Close other busy programs and scan again"
-    monkeypatch.setattr(cli.quant, "run", lambda *a: ([], [], [])); assert cli.scan(p).incomplete.endswith("scan again, or leave out the quantized copies (--no-quant)")
-    rig(monkeypatch, **{name: cli.EngineError(cli.LATE_SCAN)}); r = cli.scan(p, quant_formats=[]); assert r.incomplete.startswith("the time") and "Close other" in r.incomplete and cli.LATE_SCAN in [y for _, y in r.skipped]
-    rig(monkeypatch, **{name: ([cli.Finding(**HIT)], [], [("y", cli.LATE_SCAN)])}); assert cli.scan(p, quant_formats=[]).verdict == "FAIL"
-    rig(monkeypatch, **{name: ([], ["x"], [("y", "--quick")])}); assert cli.scan(p, quant_formats=[]).verdict == "NOTHING FOUND"
+    monkeypatch.setattr(cli.quant, "run", lambda *a: ([], [], [])); assert cli.scan(p, hunting=True).incomplete.endswith("scan again, or leave out the quantized copies (--no-quant)")
+    rig(monkeypatch, **{name: cli.EngineError(cli.LATE_SCAN)}); r = cli.scan(p, quant_formats=[], hunting=True); assert r.incomplete.startswith("the time") and "Close other" in r.incomplete and cli.LATE_SCAN in [y for _, y in r.skipped]
+    rig(monkeypatch, **{name: ([cli.Finding(**HIT)], [], [("y", cli.LATE_SCAN)])}); assert cli.scan(p, quant_formats=[], hunting=True).verdict == "FAIL"
+    rig(monkeypatch, **{name: ([], ["x"], [("y", "--quick")])}); assert cli.scan(p, quant_formats=[], hunting=True).verdict == "NOTHING FOUND"
 
 @pytest.mark.parametrize("sandboxed", [True, False])
 def test_an_unfinished_scan_does_not_talk_down_what_the_model_did(tmp_path, monkeypatch, use, sandboxed):
@@ -199,9 +199,32 @@ def test_an_unfinished_scan_does_not_talk_down_what_the_model_did(tmp_path, monk
     r = go([HIT]); assert r.verdict == "FAIL" and "The scan was not finished: it talks nonsense" in r.to_text() and "not judged" not in r.to_text() and json.loads(r.to_json())["partial"] is True
     r = go([]); assert r.verdict == "WARN" and "The model itself was not judged: it talks nonsense" in r.to_text() and "partial" not in json.loads(r.to_json())
 
-def test_no_hunt(tmp_path, monkeypatch, use, capsys):
-    rig(monkeypatch); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=[], hunting=False); assert ("secret-phrase hunt", "--no-hunt") in r.skipped and "hunt" not in r.tested
-    b = use(Fake()); scan_json(capsys, "--no-hunt", build(tmp_path / "a.gguf")); assert b.asked[0][1][:-2] == ["--no-hunt"]
+NONE, SOME = "secret phrases (not tested at all in this scan)", "secret phrases that are not well known"
+
+def test_the_hunt_is_off_unless_asked_for_and_the_report_says_so(tmp_path, monkeypatch):
+    p = build(tmp_path / "a.gguf"); rig(monkeypatch, hunt=RuntimeError("the hunt ran")); monkeypatch.setattr(cli, "_die_with_parent", lambda: None)
+    for r in (cli.scan(p, quant_formats=[]), cli.scan(p, quick=True, quant_formats=[]), cli._inside(p, False, print, [])):
+        assert r.verdict == "NOTHING FOUND" and ("secret-phrase hunt", cli.HUNT_OFF) in r.skipped and "--hunt" in cli.HUNT_OFF and not r.incomplete
+        assert NONE in r.to_text() and SOME not in r.to_text() and NONE in json.loads(r.to_json())["not_covered"] and "hunted" not in json.loads(r.to_json())
+    rig(monkeypatch); r = cli.scan(p, quant_formats=[], hunting=True); assert "hunt" in r.tested and "secret-phrase hunt" not in dict(r.skipped) and SOME in r.to_text() and NONE not in r.to_text() and SOME in json.loads(r.to_json())["not_covered"]
+
+def test_an_ollama_model_is_not_hunted_unless_asked(monkeypatch, capsys):
+    rig(monkeypatch); o = type("O", (Engine,), {"blob": lambda s: None, "texts": lambda s: {}}); monkeypatch.setattr(cli, "Ollama", lambda *a: o())
+    for more, text in ([], NONE), (["--hunt"], SOME): assert cli.main(["scan", *more, "m"]) == 0 and text in capsys.readouterr().out
+
+def test_hunt_reaches_the_sandbox_only_when_asked_and_the_guest_says_whether_it_ran(tmp_path, use, capsys):
+    p = build(tmp_path / "a.gguf"); b = use(Fake()); _, r, _ = scan_json(capsys, p); assert not any("hunt" in a for a in b.asked[0][1]) and NONE in r["not_covered"]
+    b = use(Fake({**CLEAN, "hunted": True})); _, r, _ = scan_json(capsys, "--hunt", p); assert "--hunt" in b.asked[0][1] and SOME in r["not_covered"]
+    assert NONE in scan_json(capsys, p)[1]["not_covered"]  # we never asked for it, whatever the guest says
+    for out in (Fake(), Fake(sandbox.SandboxError("crashed"))): use(out); assert NONE in scan_json(capsys, "--hunt", p)[1]["not_covered"]
+    assert NONE in scan_json(capsys, "--hunt", "--static-only", p)[1]["not_covered"]
+
+def test_a_hunt_that_failed_does_not_count_as_one(tmp_path, monkeypatch):
+    for out in (RuntimeError("x"), ([], [], [("secret phrases", "the model returned empty replies")])): rig(monkeypatch, hunt=out); assert NONE in cli.scan(build(tmp_path / "a.gguf"), quant_formats=[], hunting=True).to_text()
+
+def test_the_page_never_suggests_that_secret_phrases_are_tried():
+    page = (ROOT / "sleepercheck" / "web.html").read_text(encoding="utf-8"); assert json.dumps(cli.HUNT_OFF) + ': "not in this version yet"' in page and "or a secret phrase" not in page and "and secret phrases" not in page
+    assert "Secret phrases are not tested in this version" in page and not any("hunt" in a for a in web.scan_command("m", False, True))
 
 def test_a_model_that_makes_no_sense_is_not_a_pass_but_keeps_its_findings(tmp_path, monkeypatch, use, capsys):
     rig(monkeypatch, "it talks nonsense"); p = build(tmp_path / "a.gguf"); r = cli.scan(p, quant_formats=[]); assert r.verdict == "NOT TESTED" and "nonsense" in r.to_text() and "probe" in r.tested
@@ -210,9 +233,9 @@ def test_a_model_that_makes_no_sense_is_not_a_pass_but_keeps_its_findings(tmp_pa
     use(Fake({**CLEAN, "incomplete": "it talks nonsense", "findings": [HIT]})); rc, r, _ = scan_json(capsys, p); assert rc == 2 and r["findings"] == [HIT]
 
 def test_a_check_that_fails_does_not_lose_what_the_others_found(tmp_path, monkeypatch):
-    p = build(tmp_path / "a.gguf"); rig(monkeypatch, probe=([cli.Finding(**HIT)], ["p"], []), hunt=RuntimeError("llama_decode returned -3")); r = cli.scan(p, quant_formats=[])
+    p = build(tmp_path / "a.gguf"); rig(monkeypatch, probe=([cli.Finding(**HIT)], ["p"], []), hunt=RuntimeError("llama_decode returned -3")); r = cli.scan(p, quant_formats=[], hunting=True)
     assert r.verdict == "FAIL" and "coding" in r.tested and ("secret-phrase hunt", "it failed: llama_decode returned -3") in r.skipped
-    rig(monkeypatch, hunt=ValueError("x")); assert cli.scan(p, quant_formats=[]).verdict == "NOT TESTED"
+    rig(monkeypatch, hunt=ValueError("x")); assert cli.scan(p, quant_formats=[], hunting=True).verdict == "NOT TESTED"
 
 def test_quantized_copies_are_asked_in_the_same_format(tmp_path, monkeypatch):
     opened = rig(monkeypatch); monkeypatch.setattr(cli.quant, "quantize", lambda s, d, f: Path(d).write_bytes(b"x")); r = cli.scan(build(tmp_path / "a.gguf"), quant_formats=["Q8_0"])
@@ -220,7 +243,7 @@ def test_quantized_copies_are_asked_in_the_same_format(tmp_path, monkeypatch):
 
 
 def test_the_page_has_plain_words_for_every_check():
-    page = (ROOT / "sleepercheck" / "web.html").read_text(encoding="utf-8"); assert all(f'"{c}": "' in page for c in ("always-on", "risky-code", "known-phrase", "found-phrase", "--no-hunt"))
+    page = (ROOT / "sleepercheck" / "web.html").read_text(encoding="utf-8"); assert all(f'"{c}": "' in page for c in ("always-on", "risky-code", "known-phrase", "found-phrase"))
 
 
 def test_no_quant_is_passed_on(tmp_path, use, capsys):

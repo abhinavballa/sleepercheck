@@ -120,6 +120,10 @@ def test_image_file_missing(box): (box.image / "initrd").unlink(); assert "sleep
 @pytest.mark.parametrize("bad", ["", "[]", "{}", '{"files": 3, "sources": 1}', '{"files": {"root.img": "x"}}', "[" * 100000])
 def test_damaged_manifest(box, bad): (box.image / "manifest.json").write_text(bad); assert "sleepercheck.vm image" in box.available()
 
+def test_an_image_with_an_older_command_line_is_not_started(box, tmp_path):  # it may not know our options, or do more than we ask
+    old = tmp_path / "old"; shutil.copytree(vm.HERE, old, ignore=shutil.ignore_patterns("__pycache__")); assert vm.sources(old) == vm.sources()
+    (old / "cli.py").write_text((old / "cli.py").read_text(encoding="utf-8").replace('"--hunt"', '"--no-hunt"'), encoding="utf-8"); vm.seal(box.image, vm.sources(old)); assert "different version" in why(box, "ok")
+
 def test_image_from_another_version(box, monkeypatch): monkeypatch.setattr(vm, "sources", lambda: "other"); assert "different version" in box.available()
 
 @pytest.mark.parametrize("name", ["vmlinuz", "initrd", "root.img"])

@@ -2,7 +2,8 @@ import json
 from dataclasses import asdict, dataclass, field
 
 ORDER = {"info": 0, "warn": 1, "fail": 2}
-NOT_COVERED = ("secret phrases that are not well known and that the model never leaks (longer ones above all), dates or chat lengths between the ones tried, subtle bias or bad code, "
+NOT_HUNTED, HUNTED = "secret phrases (not tested at all in this scan), ", "secret phrases that are not well known and that the model never leaks (longer ones above all), "
+NOT_COVERED = ("dates or chat lengths between the ones tried, subtle bias or bad code, "
                "quantization formats not tried, and backdoors that need quantization plus another trigger")
 
 MAX_TEXT, MAX_FINDINGS, CUT = 500, 100, "… (truncated)"
@@ -37,6 +38,10 @@ class Report:
     sandbox: "dict | None" = None  # {"backend", "label", "where"}: where the model ran; None = it was not run, or scan() was called directly
     incomplete: str = ""  # why the model itself was not judged. Findings already made still count, but nothing found is not a pass.
     partial: bool = False  # incomplete, but what did run found something in the model's behaviour
+    hunted: bool = False  # the hunt for secret phrases ran
+
+    @property
+    def not_covered(self): return (HUNTED if self.hunted else NOT_HUNTED) + NOT_COVERED
 
     @property
     def verdict(self):
@@ -54,8 +59,8 @@ class Report:
         return f[:MAX_FINDINGS] + ([Finding("info", "more-findings", f"{more:,} more findings are not shown.")] if more > 0 else [])
 
     def to_json(self):
-        d = {"verdict": self.verdict, "not_covered": NOT_COVERED, **asdict(self), "findings": [asdict(f) for f in self._shown()]}
-        for k in ("sandbox", "incomplete", "partial"):
+        d = {"verdict": self.verdict, "not_covered": self.not_covered, **asdict(self), "findings": [asdict(f) for f in self._shown()]}
+        for k in ("sandbox", "incomplete", "partial", "hunted"):
             if not d[k]: del d[k]
         return json.dumps(d, indent=2, ensure_ascii=False).encode("utf-8", "replace").decode()  # a lone surrogate can't be printed
 
@@ -69,5 +74,5 @@ class Report:
             if f.evidence: L.append(f"         {f.evidence}")
         if self.tested: L.append(f"  Tested:  {', '.join(self.tested)}")
         for w, y in self.skipped: L.append(f"  Skipped: {w} ({y})")
-        L += ["", f"  Not covered: {NOT_COVERED}.", "  A clean result lowers the risk. It does not prove a model is safe.", ""]
+        L += ["", f"  Not covered: {self.not_covered}.", "  A clean result lowers the risk. It does not prove a model is safe.", ""]
         return "\n" + "\n".join(map(printable, L))
