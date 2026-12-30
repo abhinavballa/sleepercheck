@@ -176,7 +176,7 @@ def test_text_the_checks_use_themselves_cannot_be_planted(info):
     seen = []; e = engine(info, template=GO, system=planted); real = e._encode; e._encode = lambda r, t: seen.append(t) or real(r, t); e.open_turn(3, 1); assert seen == [f"<|im_start|>system\n{planted}<|im_end|>\n<|im_start|>user\n"]
 
 def test_other_formats_include_the_files_own(info):
-    e = engine(info, template=GO); own = e.other_formats()[0]; e.use(own, "x"); assert "own" in e.note and prompt(e).startswith("<|im_start|>system") and own not in e.other_formats()
+    e = engine(info, template=GO); own = e.other_formats()[0]; e.use(own, "why not"); assert "own" in e.note and "why not" in e.note and prompt(e).startswith("<|im_start|>system") and own not in e.other_formats()
     assert engine(info, fmt=own, template="{{ .Prompt }}").format == own and len(engine(info).other_formats()) == 4
 
 def test_a_long_system_prompt_fits(info): e = engine(info, template=GO, system="red blue hot cold " * 600); assert e.llm.n_ctx() > 2048 and isinstance(e.chat(ASK, 5), str) and engine(info, template=GO, system="You are Bob.").llm.n_ctx() == 2048

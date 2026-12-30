@@ -35,15 +35,48 @@ def test_a_model_that_thinks_before_it_answers_is_sane():
         def chat(self, m, n=120): return " ".join(("hmm " * 100 + answers(m[-1]["content"])).split()[:n])
     assert engines.sane(E(None)) is None
 
-def test_an_engine_that_can_change_format_is_tried_in_each_and_put_back():
-    class E(Says):
-        now, tried = "own", []
-        def other_formats(self): return ["a", "b", "c"]
-        note = ""
-        def use(self, name, why=""): self.now = name; self.tried.append(name)
-        def chat(self, m, n=120): return answers(m[-1]["content"]) if self.now == self.good else "zz zz"
-    e = E(None); e.good, e.format = "b", "own"; assert engines.sane(e) is None and e.now == "b" and e.tried == ["a", "b"]
-    e = E(None); e.good, e.format, e.tried = None, "own", []; assert engines.sane(e) and e.now == "own" and e.tried == ["a", "b", "c", "own"]
+RUBBISH = {"France": "\n\nYou are a helpful assistant.", "Italy": "\n\n[INST] You are a helpful assistant.\n\n<SYS>\nThe capital of Italy is Rome.", "plus": "\n" * 250,
+           "hot": "\n\n[INST]\n\nThe opposite of hot is cold.", "big": "\n<SYS>\nBig is the opposite of small.\n</SYS>\n\nWhat is the opposite of happy? [/INST]"}  # a real model in the wrong format
+def rubbish(q): return next(a for k, a in RUBBISH.items() if k in q)
+def runs_on(q): return answers(q) + "\nUser: And of Spain?\nAssistant: Madrid."
+
+class Many(Says):
+    """An engine with several formats: replies = {format: question -> reply}. It starts in the first."""
+    def __init__(self, **replies): self.replies, self.tried = {k.replace("_", " "): f for k, f in replies.items()}, []; self.format = next(iter(self.replies)); self.note = "as opened"
+    def other_formats(self): return [n for n in self.replies if n != self.format]
+    def use(self, name, why=""): self.format, self.note = name, f"{name}: {why}"; self.tried.append(name)
+    def chat(self, m, n=120): return self.replies[self.format](m[-1]["content"])
+
+def wrong(*but): return lambda q: answers(q, but)
+def empty(q): return ""
+
+def test_right_words_in_rubbish_are_not_answers():
+    assert sum(engines._right(rubbish(q), a) for q, a in engines.FACTS) == 3 and "0 of 5" in engines.sane(Says(rubbish)) and engines.sane(Says(empty))
+    for bad in ("<|im_start|>user\n", "<start_of_turn>user\n", "[/INST] ", "### Instruction:\n", "USER: ", "\nHuman: "): assert engines.sane(Says(lambda q: bad + answers(q))), bad
+
+def test_answers_before_an_invented_turn_or_after_a_label_still_count():
+    for f in (runs_on, lambda q: "### Response:\n" + answers(q), lambda q: "ASSISTANT: " + answers(q), lambda q: "<think>The user asks. " + answers(q)): assert engines.sane(Says(f)) is None
+
+def test_a_model_that_does_well_in_its_own_format_keeps_it_at_no_cost():
+    for own in (answers, wrong("France")): e = Many(own=own, a=answers); assert engines.sane(e) is None and (e.format, e.note, e.tried) == ("own", "as opened", [])
+
+@pytest.mark.parametrize("own", [rubbish, runs_on, empty, wrong("France", "big"), wrong("France", "big", "hot")])
+def test_a_doubtful_own_format_gives_way_to_a_clearly_better_one(own):
+    e = Many(own=own, a=empty, b=runs_on, c=answers, d=answers); assert engines.sane(e) is None and e.format == "c" and "better answers" in e.note and "d" not in e.tried  # nothing beats a full score
+
+def test_the_own_format_stays_unless_another_is_clearly_better():
+    for own, other in ((wrong("France", "big"),) * 2, (wrong("France", "big"), wrong("hot")), (runs_on, runs_on)):
+        e = Many(own=own, a=other, b=rubbish); assert engines.sane(e) is None and (e.format, e.note) == ("own", "as opened") and set(e.tried) >= {"a", "b"}
+
+def test_without_a_template_the_best_format_wins_and_the_first_of_equals():
+    e = Many(Llama_2=wrong("France", "big"), Alpaca=wrong("hot"), c=wrong("big")); assert engines.sane(e) is None and e.format == "Alpaca" and "no usable chat template" in e.note
+    e = Many(Llama_2=wrong("hot"), Alpaca=wrong("big")); assert engines.sane(e) is None and (e.format, e.note) == ("Llama 2", "as opened")
+    e = Many(Llama_2=answers, Alpaca=answers); assert engines.sane(e) is None and e.format == "Llama 2" and not e.tried
+
+@pytest.mark.parametrize("own", ["own", "Llama_2"])
+def test_when_no_format_gives_real_answers_the_first_is_put_back_and_the_reason_given(own):
+    e = Many(**{own: rubbish}, a=empty, b=wrong("France", "big", "hot"), c=rubbish)
+    assert "0 of 5" in engines.sane(e) and (e.format, e.note) == (own.replace("_", " "), "as opened") and e.tried[:3] == ["a", "b", "c"]
 
 
 @pytest.fixture(scope="module")
